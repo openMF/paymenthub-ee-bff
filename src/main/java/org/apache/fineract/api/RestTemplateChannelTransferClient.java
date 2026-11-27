@@ -22,9 +22,10 @@ class RestTemplateChannelTransferClient implements ChannelTransferClient {
     }
 
     @Override
-    public ResponseEntity<String> postTransfer(String tenantId, String body) {
+    public ResponseEntity<String> postTransfer(String tenantId, String correlationId, String body) {
         HttpHeaders headers = new HttpHeaders();
         headers.add("Platform-TenantId", tenantId);
+        headers.add("X-CorrelationID", correlationId);
         headers.setContentType(MediaType.APPLICATION_JSON);
         return restTemplate.exchange(transferUrl, HttpMethod.POST, new HttpEntity<>(body, headers), String.class);
     }

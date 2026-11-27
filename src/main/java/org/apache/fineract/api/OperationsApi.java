@@ -73,6 +73,20 @@ public class OperationsApi {
         return result.body();
     }
 
+    /**
+     * Releases a refund left PENDING because its outcome was unknown, so it can be requested again. Use it only after
+     * checking that channel holds no transfer with client correlation ID {@code refund-<transactionId>}. A SENT refund
+     * answers 409.
+     */
+    @PostMapping("/transfer/{transactionId}/refund/release")
+    public String releaseRefund(@RequestHeader("Platform-TenantId") String tenantId,
+                                @PathVariable("transactionId") String transactionId,
+                                HttpServletResponse response) {
+        RefundService.Result result = refundService.release(transactionId);
+        response.setStatus(result.status());
+        return result.body();
+    }
+
     @GetMapping("/transfer/{workflowInstanceKey}")
     public TransferDetail transferDetails(@PathVariable Long workflowInstanceKey) {
         Transfer transfer = transferRepository.findFirstByWorkflowInstanceKey(workflowInstanceKey);

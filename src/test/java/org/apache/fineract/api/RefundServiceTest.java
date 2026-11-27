@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
@@ -89,7 +90,7 @@ class RefundServiceTest {
             bothClaiming.countDown();
             await(bothClaiming);
         };
-        RefundService service = service(completedIncoming(), (tenant, body) -> {
+        RefundService service = service(completedIncoming(), (tenant, correlationId, body) -> {
             channelCalls.incrementAndGet();
             return ResponseEntity.accepted().body("{\"transactionId\":\"refund-txn-9\"}");
         });
@@ -108,19 +109,19 @@ class RefundServiceTest {
     }
 
     @Test
-    void aRefundChannelRefusedCanBeRetried() {
+    void aRefundChannelRejectedWith4xxCanBeRetried() {
         AtomicInteger calls = new AtomicInteger();
-        RefundService service = service(completedIncoming(), (tenant, body) -> {
+        RefundService service = service(completedIncoming(), (tenant, correlationId, body) -> {
             if (calls.incrementAndGet() == 1) {
-                throw HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "boom", null,
-                        "{\"error\":\"down\"}".getBytes(), null);
+                throw HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "bad", null,
+                        "{\"error\":\"invalid\"}".getBytes(), null);
             }
             return ResponseEntity.accepted().body("{\"transactionId\":\"refund-txn-9\"}");
         });
 
         RefundService.Result first = service.refund(TENANT, TXN, null);
-        assertEquals(500, first.status());
-        assertTrue(refunds.find(TXN).isEmpty(), "the claim is released after a refusal");
+        assertEquals(400, first.status());
+        assertTrue(refunds.find(TXN).isEmpty(), "the claim is released after a 4xx");
 
         RefundService.Result retry = service.refund(TENANT, TXN, null);
         assertEquals(202, retry.status());
@@ -128,19 +129,77 @@ class RefundServiceTest {
     }
 
     @Test
-    void anUnreachableChannelReleasesTheClaim() {
-        RefundService service = service(completedIncoming(), (tenant, body) -> {
-            throw new ResourceAccessException("I/O error", new ConnectException("Connection refused"));
+    void a5xxKeepsTheClaimBecauseChannelMayHaveStartedTheRefund() {
+        AtomicInteger calls = new AtomicInteger();
+        RefundService service = service(completedIncoming(), (tenant, correlationId, body) -> {
+            calls.incrementAndGet();
+            throw HttpServerErrorException.create(HttpStatus.INTERNAL_SERVER_ERROR, "boom", null, new byte[0], null);
         });
 
+        RefundService.Result first = service.refund(TENANT, TXN, null);
+        assertEquals(HttpStatus.BAD_GATEWAY.value(), first.status());
+        assertEquals("refund-" + TXN, new JSONObject(first.body()).getString("clientCorrelationId"));
+        assertEquals(RefundStatus.PENDING, refunds.find(TXN).orElseThrow().getStatus());
+        assertEquals(HttpStatus.CONFLICT.value(), service.refund(TENANT, TXN, null).status());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void a2xxWithoutATransactionIdIsNotRecordedAsSent() {
+        RefundService service = service(completedIncoming(),
+                (tenant, correlationId, body) -> ResponseEntity.ok("{\"transactionId\":null}"));
+
         assertEquals(HttpStatus.BAD_GATEWAY.value(), service.refund(TENANT, TXN, null).status());
+        assertEquals(RefundStatus.PENDING, refunds.find(TXN).orElseThrow().getStatus());
+    }
+
+    @Test
+    void anOperatorCanReleaseAPendingClaimButNotASentRefund() {
+        AtomicInteger calls = new AtomicInteger();
+        RefundService service = service(completedIncoming(), (tenant, correlationId, body) -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new ResourceAccessException("Read timed out", new SocketTimeoutException("Read timed out"));
+            }
+            return ResponseEntity.accepted().body("{\"transactionId\":\"refund-txn-9\"}");
+        });
+        service.refund(TENANT, TXN, null);
+
+        assertEquals(200, service.release(TXN).status());
+        assertEquals(202, service.refund(TENANT, TXN, null).status());
+        assertEquals(HttpStatus.CONFLICT.value(), service.release(TXN).status(), "a SENT refund can't be released");
+        assertEquals(404, service.release("unknown").status());
+    }
+
+    @Test
+    void channelGetsADeterministicCorrelationId() {
+        List<String> ids = new ArrayList<>();
+        service(completedIncoming(), (tenant, correlationId, body) -> {
+            ids.add(correlationId);
+            return ResponseEntity.accepted().body("{\"transactionId\":\"r\"}");
+        }).refund(TENANT, TXN, null);
+
+        assertEquals(List.of("refund-" + TXN), ids);
+    }
+
+    @Test
+    void anUnreachableChannelReleasesTheClaim() {
+        RefundService refused = service(completedIncoming(), (tenant, correlationId, body) -> {
+            throw new ResourceAccessException("I/O error", new ConnectException("Connection refused"));
+        });
+        assertEquals(HttpStatus.BAD_GATEWAY.value(), refused.refund(TENANT, TXN, null).status());
+        assertTrue(refunds.find(TXN).isEmpty());
+
+        RefundService unknownHost = service(completedIncoming(), (tenant, correlationId, body) -> {
+            throw new ResourceAccessException("I/O error", new java.net.UnknownHostException("channel"));
+        });
+        assertEquals(HttpStatus.BAD_GATEWAY.value(), unknownHost.refund(TENANT, TXN, null).status());
         assertTrue(refunds.find(TXN).isEmpty());
     }
 
     @Test
     void aTimeoutKeepsTheClaimSoTheRefundIsNotSentTwice() {
         AtomicInteger calls = new AtomicInteger();
-        RefundService service = service(completedIncoming(), (tenant, body) -> {
+        RefundService service = service(completedIncoming(), (tenant, correlationId, body) -> {
             calls.incrementAndGet();
             throw new ResourceAccessException("Read timed out", new SocketTimeoutException("Read timed out"));
         });
@@ -176,7 +235,7 @@ class RefundServiceTest {
     }
 
     private ChannelTransferClient accepting(String refundTransactionId) {
-        return (tenant, body) -> {
+        return (tenant, correlationId, body) -> {
             sentToChannel.add(body);
             return ResponseEntity.accepted().body("{\"transactionId\":\"" + refundTransactionId + "\"}");
         };
