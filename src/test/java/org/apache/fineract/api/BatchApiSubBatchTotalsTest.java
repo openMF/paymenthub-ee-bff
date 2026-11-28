@@ -127,7 +127,7 @@ class BatchApiSubBatchTotalsTest {
         set(api, "transferRepository", proxy(TransferRepository.class,
                 (method, args) -> "findAllByBatchId".equals(method) ? transfersByBatchId.getOrDefault((String) args[0], List.of()) : null));
         set(api, "variableRepository", proxy(VariableRepository.class,
-                (method, args) -> "findByWorkflowInstanceKeyAndVariableName".equals(method) ? Optional.empty() : null));
+                (method, args) -> "findAllByNameAndWorkflowInstanceKeyIn".equals(method) ? List.of() : null));
 
         Object body = api.batchAggregation(BATCH_ID, null, "aggregate").getBody();
         return (BatchDTO) body;

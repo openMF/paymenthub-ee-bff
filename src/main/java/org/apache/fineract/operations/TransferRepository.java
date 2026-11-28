@@ -29,4 +29,8 @@ public interface TransferRepository extends JpaRepository<Transfer, Long>, JpaSp
     @Query("SELECT t FROM Transfer t WHERE t.batchId IN (SELECT b.subBatchId FROM Batch b WHERE b.batchId = :batchId AND b.subBatchId IS NOT NULL)")
     Page<Transfer>findAllByBatchIdMatchSubBatchId(String batchId, Pageable pageable);
 
+    /** The transfers of a batch's sub-batches with the given status (a Mojaloop batch stores them under the sub-batch IDs). */
+    @Query("SELECT t FROM Transfer t WHERE t.status = :status AND t.batchId IN (SELECT b.subBatchId FROM Batch b WHERE b.batchId = :batchId AND b.subBatchId IS NOT NULL)")
+    Page<Transfer> findAllBySubBatchesOfAndStatus(@Param("batchId") String batchId, @Param("status") TransferStatus status, Pageable pageable);
+
 }

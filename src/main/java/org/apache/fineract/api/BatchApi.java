@@ -36,9 +36,11 @@ import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.apache.fineract.core.service.OperatorUtils.strip;
@@ -81,6 +83,17 @@ public class BatchApi {
     @Autowired
     private BatchService batchService;
 
+    private static boolean isBatchField(String name) {
+        for (Class<?> type = Batch.class; type != null && type != Object.class; type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (field.getName().equals(name) && !java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private Sort getSortObject(String sort) {
         Sort.Direction sortDirection;
         String sortedBy;
@@ -95,6 +108,10 @@ public class BatchApi {
             sortedBy = sort;
         }
         sortedBy = sortedBy.replace(" ", "");
+        // an unknown field failed when the query was compiled, as a 500 (PHEE-504)
+        if (!isBatchField(sortedBy)) {
+            throw QueryParams.badRequest("sort names no batch field: " + sortedBy);
+        }
         log.info("Sorting by: {} and Sorting direction: {}", sortedBy, sortDirection.name());
         return Sort.by(sortDirection, sortedBy);
     }
@@ -116,35 +133,41 @@ public class BatchApi {
                                                String batchId,
                                            HttpServletResponse httpServletResponse) {
         log.info("Registering Id: {}, PayerFsp: {}, batchId: {}", registeringInstituteId, payerFsp, batchId);
+        // bad input is a 400 naming the parameter; anything else is a 500 (every exception was a 400 with no body,
+        // and limit=0 divided by zero) (PHEE-504)
+        if (offset < 0) {
+            throw QueryParams.badRequest("offset must be 0 or more");
+        }
+        if (limit < 1) {
+            throw QueryParams.badRequest("limit must be 1 or more");
+        }
         Sort sortObject = getSortObject(sort);
-        int page = Math.floorDiv(offset, limit);
-        PageRequest pager = PageRequest.of(page, limit, sortObject);
-
+        PageRequest pager = QueryParams.page(Math.floorDiv(offset, limit), limit, sortObject);
+        // checked here so a bad date is a 400; the queries below take the UTC string
+        QueryParams.utcDate("dateFrom", startFrom, dateUtil);
+        QueryParams.utcDate("dateTo", startTo, dateUtil);
         if (startFrom != null) {
             startFrom = dateUtil.getUTCFormat(startFrom);
         }
         if (startTo != null) {
             startTo = dateUtil.getUTCFormat(startTo);
         }
-        try {
+        String from = startFrom;
+        String to = startTo;
+        return QueryParams.query("sort", () -> {
             BatchPaginatedResponse batchPaginatedResponse;
 
-            if (startFrom != null && startTo != null) {
-                batchPaginatedResponse = batchDbService.getBatch(startFrom, startTo, registeringInstituteId, payerFsp, batchId, pager);
-            } else if (startFrom != null) {
-                batchPaginatedResponse = batchDbService.getBatchDateFrom(startFrom, registeringInstituteId, payerFsp, batchId, pager);
-            } else if (startTo != null) {
-                batchPaginatedResponse = batchDbService.getBatchDateTo(startTo, registeringInstituteId, payerFsp, batchId, pager);
+            if (from != null && to != null) {
+                batchPaginatedResponse = batchDbService.getBatch(from, to, registeringInstituteId, payerFsp, batchId, pager);
+            } else if (from != null) {
+                batchPaginatedResponse = batchDbService.getBatchDateFrom(from, registeringInstituteId, payerFsp, batchId, pager);
+            } else if (to != null) {
+                batchPaginatedResponse = batchDbService.getBatchDateTo(to, registeringInstituteId, payerFsp, batchId, pager);
             } else {
                 batchPaginatedResponse = batchDbService.getBatch(registeringInstituteId, payerFsp, batchId, pager);
             }
-            httpServletResponse.setStatus(200);
             return batchPaginatedResponse;
-        } catch (Exception e) {
-            log.error("Error listing batches", e);
-            httpServletResponse.setStatus(400);
-            return null;
-        }
+        });
     }
 
     @GetMapping("/batch")
@@ -191,22 +214,21 @@ public class BatchApi {
             return null;
         }
 
-        Page<Transfer> transfers;
-        List<Batch> batchAndSubBatches = batchRepository.findAllByBatchId(batchId);
-
-        if (status.equalsIgnoreCase(TransferStatus.COMPLETED.toString()) ||
-                status.equalsIgnoreCase(TransferStatus.IN_PROGRESS.toString()) ||
-                status.equalsIgnoreCase(TransferStatus.FAILED.toString())) {
-            transfers = transferRepository.findAllByBatchIdAndStatus(batchId, status.toUpperCase(), PageRequest.of(pageNo, pageSize));
-        } else {
-            if(batchAndSubBatches.size()>1){
-                transfers = transferRepository.findAllByBatchIdMatchSubBatchId(batchId, PageRequest.of(pageNo, pageSize));
-            } else {
-                transfers = transferRepository.findAllByBatchId(batchId, PageRequest.of(pageNo, pageSize));
-            }
+        PageRequest pager = QueryParams.page(pageNo, pageSize, Sort.unsorted());
+        String wanted = status.toUpperCase(java.util.Locale.ROOT);
+        boolean all = "ALL".equals(wanted);
+        if (!all && !List.of("COMPLETED", "IN_PROGRESS", "FAILED").contains(wanted)) {
+            throw QueryParams.badRequest("status must be ALL, COMPLETED, IN_PROGRESS or FAILED");
         }
-
-        return transfers;
+        // A batch with sub-batches (Mojaloop) has its transfers under the sub-batch IDs. The status filter always
+        // queried the parent batchId, so status=FAILED listed nothing for such a batch (PHEE-504).
+        boolean bySubBatch = batchRepository.findAllByBatchId(batchId).size() > 1;
+        if (bySubBatch) {
+            return all ? transferRepository.findAllByBatchIdMatchSubBatchId(batchId, pager)
+                    : transferRepository.findAllBySubBatchesOfAndStatus(batchId, TransferStatus.valueOf(wanted), pager);
+        }
+        return all ? transferRepository.findAllByBatchId(batchId, pager)
+                : transferRepository.findAllByBatchIdAndStatus(batchId, wanted, pager);
     }
 
     @GetMapping("/batch/transactions")
@@ -278,9 +300,11 @@ public class BatchApi {
     private void saveBatch(Batch batch,Long completed,Long ongoing,Long failed,
                            Long totalTransfers,Long totalAmount,Long totalCompletedAmount,
                            Long totalOngoingAmount,Long totalFailedAmount){
+        // This runs on every read of the batch (bulk-processor and connector-bulk poll it), so it only writes when
+        // something changed: every read used to save the row, racing the importer's writes (PHEE-504)
+        String before = figures(batch);
         batch.setCompleted(completed);
         batch.setFailed(failed);
-        batch.setResultGeneratedAt(new Date());
         batch.setOngoing(ongoing);
         batch.setTotalTransactions(totalTransfers);
         batch.setTotalAmount(totalAmount);
@@ -300,7 +324,31 @@ public class BatchApi {
         } else if(failed>0){
             batch.setStatus(BatchStatus.FAILED);
         }
-        batchRepository.save(batch);
+        if (!before.equals(figures(batch))) {
+            batch.setResultGeneratedAt(new Date());
+            batchRepository.save(batch);
+        }
+    }
+
+    /** What saveBatch can change, to tell whether a read changed anything. */
+    private static String figures(Batch batch) {
+        return String.join("|", String.valueOf(batch.getCompleted()), String.valueOf(batch.getFailed()), String.valueOf(batch.getOngoing()),
+                String.valueOf(batch.getTotalTransactions()), String.valueOf(batch.getTotalAmount()), String.valueOf(batch.getCompletedAmount()),
+                String.valueOf(batch.getOngoingAmount()), String.valueOf(batch.getFailedAmount()), String.valueOf(batch.getCompletedAt()),
+                String.valueOf(batch.getStatus()), String.valueOf(batch.getResult_file()));
+    }
+
+    /** Every transfer's paymentMode variable, by workflow instance key, in chunks of 1,000 keys. */
+    private Map<Long, String> paymentModesOf(List<Transfer> transfers) {
+        List<Long> keys = transfers.stream().map(Transfer::getWorkflowInstanceKey).filter(java.util.Objects::nonNull).distinct().toList();
+        Map<Long, String> modes = new HashMap<>();
+        for (int from = 0; from < keys.size(); from += 1000) {
+            for (Variable variable : variableRepository.findAllByNameAndWorkflowInstanceKeyIn("paymentMode",
+                    keys.subList(from, Math.min(from + 1000, keys.size())))) {
+                modes.putIfAbsent(variable.getWorkflowInstanceKey(), variable.getValue());
+            }
+        }
+        return modes;
     }
     private BatchDTO getBatchSummary(Batch batch,String modes) {
         Double batchCompletedPercent = 0.0;
@@ -367,12 +415,13 @@ public class BatchApi {
             transfers = transferRepository.findAllByBatchId(batch.getBatchId());
         }
 
+            // one query for every transfer's paymentMode, not one per transfer (PHEE-504)
+            Map<Long, String> paymentModes = paymentModesOf(transfers);
             for (Transfer transfer : transfers) {
-                Optional<Variable> variable = variableRepository.findByWorkflowInstanceKeyAndVariableName("paymentMode",
-                        transfer.getWorkflowInstanceKey());
-                if (variable.isPresent()) {
+                String paymentMode = paymentModes.get(transfer.getWorkflowInstanceKey());
+                if (paymentMode != null) {
                     // this will prevent 2x count of variables by eliminating data from transfers table
-                    if (paymentModeConfig.getByMode(strip(variable.get().getValue()))
+                    if (paymentModeConfig.getByMode(strip(paymentMode))
                             .getType().equalsIgnoreCase("BATCH")) {
                         continue;
                     }
@@ -397,7 +446,10 @@ public class BatchApi {
                     }
                 }
             }
-        if (batch.getResult_file() == null || (batch.getResult_file() != null && batch.getResult_file().isEmpty())) {
+        // Written once the batch has finished: it was written the first time anyone read the batch, even mid-run, and
+        // never again, so it showed whatever the statuses were then (PHEE-504).
+        boolean finished = total > 0 && ongoing == 0;
+        if (finished && (batch.getResult_file() == null || batch.getResult_file().isEmpty())) {
             batch.setResult_file(createDetailsFile(transfers));
         }
         saveBatch(batch, completed, ongoing, failed, total, totalAmount.longValue(), completedAmount.longValue(), ongoingAmount.longValue(), failedAmount.longValue());
@@ -449,6 +501,33 @@ public class BatchApi {
                 totalAmount.longValue(),completedAmount.longValue(),ongoingAmount.longValue(),failedAmount.longValue());
         return  parentBatch;
     }
+    /**
+     * A batch with sub-batches (Mojaloop) has its transfers under the sub-batch IDs, and the download link reads the
+     * parent's result file. That file was written from the parent's own transfers, so it had no rows; it is written
+     * from all the sub-batches' transfers, once none is ongoing (PHEE-504).
+     */
+    private void writeParentResultFile(Batch parent, List<Batch> batches) {
+        if (parent == null || (parent.getResult_file() != null && !parent.getResult_file().isEmpty())) {
+            return;
+        }
+        boolean finished = parent.getTotalTransactions() != null && parent.getTotalTransactions() > 0
+                && parent.getOngoing() != null && parent.getOngoing() == 0;
+        if (!finished) {
+            return;
+        }
+        List<Transfer> transfers = new ArrayList<>();
+        for (Batch subBatch : batches) {
+            if (subBatch.getSubBatchId() != null && !subBatch.getSubBatchId().isEmpty()) {
+                transfers.addAll(transferRepository.findAllByBatchId(subBatch.getSubBatchId()));
+            }
+        }
+        String file = createDetailsFile(transfers);
+        if (file != null) {
+            parent.setResult_file(file);
+            batchRepository.save(parent);
+        }
+    }
+
     private BatchDTO generateDetails(Batch batch){
 
         StringBuilder modes = new StringBuilder();
@@ -477,6 +556,7 @@ public class BatchApi {
             parentBatchSummary = parentBatch;
         }else{
             parentBatchSummary = getParentBatchSummary(batches);
+            writeParentResultFile(parentBatchSummary, batches);
         }
 
 
@@ -484,7 +564,6 @@ public class BatchApi {
     }
 
     private String createDetailsFile(List<Transfer> transfers) {
-        String CSV_SEPARATOR = ",";
         // The file used to be created in the working directory and left there after the
         // upload, so every export grew the container filesystem until the pod restarted.
         File tempFile;
@@ -499,33 +578,7 @@ public class BatchApi {
                 // party names are written into a CSV an operator downloads.
                 Writer writer = new OutputStreamWriter(new FileOutputStream(tempFile), StandardCharsets.UTF_8);
                 BufferedWriter bw = new BufferedWriter(writer)) {
-            for (Transfer transfer : transfers) {
-                StringBuffer oneLine = new StringBuffer();
-                oneLine.append(transfer.getTransactionId());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getStatus().toString());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getPayeeDfspId());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getPayeePartyId());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getPayerDfspId());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getPayerPartyId());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getAmount().toString());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getCurrency());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getErrorInformation());
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getStartedAt() != null ? transfer.getStartedAt().toString() : "");
-                oneLine.append(CSV_SEPARATOR);
-                oneLine.append(transfer.getCompletedAt() != null ? transfer.getCompletedAt().toString() : "");
-                oneLine.append(CSV_SEPARATOR);
-                bw.write(oneLine.toString());
-                bw.newLine();
-            }
+            BatchResultFile.write(transfers, bw);
             bw.flush();
             return fileTransferService.uploadFile(tempFile, applicationProperties.bucketName());
         } catch (Exception e) {
