@@ -125,7 +125,7 @@ class BatchQueriesTest {
 
         api.batchDetails(null, "B1", "failed", 0, 10, "json");
 
-        assertEquals(List.of("findAllBySubBatchesOfAndStatus"), called, "it always queried the parent batchId, which has none");
+        assertEquals(List.of("findAllInBatchOrSubBatchesWithStatus"), called, "it always queried the parent batchId, which a Mojaloop batch has none under");
         assertBadRequest("status", () -> api.batchDetails(null, "B1", "lost", 0, 10, "json"));
     }
 
@@ -145,6 +145,14 @@ class BatchQueriesTest {
 
         assertEquals(400, response.getStatusCode().value());
         assertEquals("limit must be 1 or more", response.getBody().get("error"));
+    }
+
+    @Test
+    void thePhoneNumberOfAPartyIsNotEscapedButAFormulaIs() {
+        assertEquals("+254712345678", BatchResultFile.text("+254712345678"));
+        assertEquals("-12.50", BatchResultFile.text("-12.50"));
+        assertEquals("'+cmd|' /C calc'!A0", BatchResultFile.text("+cmd|' /C calc'!A0"));
+        assertEquals("'@SUM(1)", BatchResultFile.text("@SUM(1)"));
     }
 
     // ---- PHEE-504: the result file
@@ -239,6 +247,86 @@ class BatchQueriesTest {
         api.batchAggregation("B1", null, "aggregate");
         assertEquals(1, saves.get(), "a read that changes nothing writes nothing (every read saved the row)");
         assertFalse(parent.getResult_file().isEmpty());
+    }
+
+    @Test
+    void aBatchWithATransferNotYetFinalGetsNoFile() throws Exception {
+        Batch parent = batch("B1", null);
+        AtomicInteger uploads = new AtomicInteger();
+        Transfer unknown = transfer("B1", TransferStatus.UNKNOWN, "5");
+        BatchApi api = batchApi(List.of(parent), List.of(transfer("B1", TransferStatus.COMPLETED, "10"), unknown), uploads, new AtomicInteger(),
+                new AtomicInteger());
+
+        api.batchAggregation("B1", null, "aggregate");
+
+        assertNull(parent.getResult_file(), "UNKNOWN (or EXCEPTION) isn't final");
+        assertEquals(0, uploads.get());
+    }
+
+    @Test
+    void aNewlyWrittenFileIsSavedEvenWhenNoCountChanged() throws Exception {
+        // a finished batch whose counts were saved before, but with no file (the old code, a null amount)
+        Batch parent = batch("B1", null);
+        AtomicInteger saves = new AtomicInteger();
+        List<Transfer> transfers = List.of(transfer("B1", TransferStatus.COMPLETED, "10"));
+        BatchApi api = batchApi(List.of(parent), transfers, new AtomicInteger(), saves, new AtomicInteger());
+        api.batchAggregation("B1", null, "aggregate");
+        int savesAfterFirst = saves.get();
+        parent.setResult_file(null);
+
+        api.batchAggregation("B1", null, "aggregate");
+
+        assertNotNull(parent.getResult_file());
+        assertEquals(savesAfterFirst + 1, saves.get(), "the file was uploaded on every poll and never saved");
+    }
+
+    @Test
+    void theResultFileIsRewrittenWhenMoreTransfersArriveAfterItWasWritten() throws Exception {
+        // closedloop: every transfer has a completedAt, so a read during the importer's insert loop looks finished
+        Batch parent = batch("B1", null);
+        AtomicInteger uploads = new AtomicInteger();
+        List<Transfer> transfers = new ArrayList<>(List.of(transfer("B1", TransferStatus.COMPLETED, "10")));
+        BatchApi api = batchApi(List.of(parent), transfers, uploads, new AtomicInteger(), new AtomicInteger());
+        api.batchAggregation("B1", null, "aggregate");
+        String first = parent.getResult_file();
+
+        transfers.add(transfer("B1", TransferStatus.COMPLETED, "5"));
+        api.batchAggregation("B1", null, "aggregate");
+        assertEquals(2, uploads.get());
+        assertFalse(first.equals(parent.getResult_file()));
+
+        api.batchAggregation("B1", null, "aggregate");
+        assertEquals(2, uploads.get(), "unchanged figures, no new upload");
+    }
+
+    @Test
+    void aMojaloopParentIsWrittenOncePerChangeNotTwicePerRead() throws Exception {
+        Batch parent = batch("B1", null);
+        Batch s1 = batch("B1", "S1");
+        AtomicInteger parentSaves = new AtomicInteger();
+        BatchApi api = new BatchApi();
+        set(api, BatchApi.class, "batchRepository", proxy(BatchRepository.class, (method, args) -> switch (method) {
+            case "findAllByBatchId" -> List.of(parent, s1);
+            case "findParentsByBatchId" -> List.of(parent);
+            case "save" -> {
+                if (args[0] == parent) {
+                    parentSaves.incrementAndGet();
+                    // the summed totals, never "COMPLETED, 0 of 0"
+                    assertEquals(Long.valueOf(2), parent.getTotalTransactions());
+                }
+                yield args[0];
+            }
+            default -> null;
+        }));
+        Map<String, List<Transfer>> byBatch = Map.of("S1", List.of(transfer("S1", TransferStatus.COMPLETED, "10"), transfer("S1", TransferStatus.IN_PROGRESS, "1")));
+        set(api, BatchApi.class, "transferRepository", proxy(TransferRepository.class,
+                (method, args) -> "findAllByBatchId".equals(method) ? byBatch.getOrDefault((String) args[0], List.of()) : null));
+        set(api, BatchApi.class, "variableRepository", proxy(VariableRepository.class, (method, args) -> List.of()));
+
+        api.batchAggregation("B1", null, "aggregate");
+        api.batchAggregation("B1", null, "aggregate");
+
+        assertEquals(1, parentSaves.get());
     }
 
     // ---- helpers

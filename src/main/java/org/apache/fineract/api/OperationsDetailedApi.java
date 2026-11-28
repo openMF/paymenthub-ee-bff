@@ -269,9 +269,10 @@ public class OperationsDetailedApi {
             for (int i = 1; i < specs.size(); i++) {
                 compiledSpecs = compiledSpecs.and(specs.get(i));
             }
-            return transactionRequestRepository.findAll(compiledSpecs, pager);
+            Specification<TransactionRequest> query = compiledSpecs;
+            return QueryParams.query("sortedBy", () -> transactionRequestRepository.findAll(query, pager));
         } else {
-            return transactionRequestRepository.findAll(pager);
+            return QueryParams.query("sortedBy", () -> transactionRequestRepository.findAll(pager));
         }
     }
 
@@ -417,14 +418,6 @@ public class OperationsDetailedApi {
         }
     }
 
-    /*
-     * Executes the transactionRequest api request with specifications and returns the paged result
-     * @param baseSpec the base specification in which all the other spec needed to be merged
-     * @param extraSpecs the list of specification which is required to be merged in [baseSpec]
-     * @param page the page number we want to fetch
-     * @param size the size of single page or number of elements in single page
-     * @param sortedOrder the order of sorting to be applied ASC OR DESC
-     */
     /** The payment status check's filter keys. */
     private static final List<String> STATUS_CHECK_FILTERS = List.of("requestIds", "payeePartyIds");
 
@@ -453,6 +446,14 @@ public class OperationsDetailedApi {
         }
     }
 
+    /*
+     * Executes the transactionRequest api request with specifications and returns the paged result
+     * @param baseSpec the base specification in which all the other spec needed to be merged
+     * @param extraSpecs the list of specification which is required to be merged in [baseSpec]
+     * @param page the page number we want to fetch
+     * @param size the size of single page or number of elements in single page
+     * @param sortedOrder the order of sorting to be applied ASC OR DESC
+     */
     private Page<TransactionRequest> executeRequest(
             Specification<TransactionRequest> baseSpec, List<Specification<TransactionRequest>> extraSpecs,
             int page, int size, String sortedOrder) {
@@ -468,20 +469,6 @@ public class OperationsDetailedApi {
         return result;
     }
 
-    private Page<Transfer> executeTransferRequest(
-            Specification<Transfer> baseSpec, List<Specification<Transfer>> extraSpecs,
-            int page, int size, String sortedOrder) {
-        PageRequest pager = PageRequest.of(page, size, Sort.by(QueryParams.direction("sortedOrder", sortedOrder), "startedAt"));
-        Page<Transfer> result;
-        if (baseSpec == null) {
-            result = transferRepository.findAll(pager);
-            logger.info("Getting data without spec");
-        } else {
-            Specification<Transfer> combineSpecs = combineSpecs(baseSpec, extraSpecs);
-            result = transferRepository.findAll(combineSpecs, pager);
-        }
-        return result;
-    }
 
     /*
      * Combines the multiple specifications into one using and clause

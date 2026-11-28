@@ -60,12 +60,18 @@ final class BatchResultFile {
         csv.flush();
     }
 
-    /** A text value, with a leading formula character neutralised; null is empty. */
+    /**
+     * A text value, with a leading formula character neutralised; null is empty. A + or - followed only by a number
+     * or a phone number (+254712345678) is left alone: a spreadsheet shows the added ' in a CSV.
+     */
     static String text(String value) {
         if (value == null || value.isEmpty()) {
             return "";
         }
         char first = value.charAt(0);
+        if ((first == '+' || first == '-') && value.substring(1).matches("[0-9][0-9 ().-]*")) {
+            return value;
+        }
         return first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r' ? "'" + value : value;
     }
 }

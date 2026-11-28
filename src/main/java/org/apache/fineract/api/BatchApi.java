@@ -86,7 +86,8 @@ public class BatchApi {
     private static boolean isBatchField(String name) {
         for (Class<?> type = Batch.class; type != null && type != Object.class; type = type.getSuperclass()) {
             for (java.lang.reflect.Field field : type.getDeclaredFields()) {
-                if (field.getName().equals(name) && !java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                if (field.getName().equals(name) && !java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        && !name.startsWith("_persistence")) {
                     return true;
                 }
             }
@@ -138,8 +139,8 @@ public class BatchApi {
         if (offset < 0) {
             throw QueryParams.badRequest("offset must be 0 or more");
         }
-        if (limit < 1) {
-            throw QueryParams.badRequest("limit must be 1 or more");
+        if (limit < 1 || limit > QueryParams.MAX_PAGE_SIZE) {
+            throw QueryParams.badRequest("limit must be between 1 and " + QueryParams.MAX_PAGE_SIZE);
         }
         Sort sortObject = getSortObject(sort);
         PageRequest pager = QueryParams.page(Math.floorDiv(offset, limit), limit, sortObject);
@@ -220,15 +221,11 @@ public class BatchApi {
         if (!all && !List.of("COMPLETED", "IN_PROGRESS", "FAILED").contains(wanted)) {
             throw QueryParams.badRequest("status must be ALL, COMPLETED, IN_PROGRESS or FAILED");
         }
-        // A batch with sub-batches (Mojaloop) has its transfers under the sub-batch IDs. The status filter always
-        // queried the parent batchId, so status=FAILED listed nothing for such a batch (PHEE-504).
-        boolean bySubBatch = batchRepository.findAllByBatchId(batchId).size() > 1;
-        if (bySubBatch) {
-            return all ? transferRepository.findAllByBatchIdMatchSubBatchId(batchId, pager)
-                    : transferRepository.findAllBySubBatchesOfAndStatus(batchId, TransferStatus.valueOf(wanted), pager);
-        }
-        return all ? transferRepository.findAllByBatchId(batchId, pager)
-                : transferRepository.findAllByBatchIdAndStatus(batchId, wanted, pager);
+        // A Mojaloop batch has its transfers under the sub-batch IDs, a closedloop batch under the parent batchId even
+        // when it has sub-batch rows. The status filter always queried the parent, so status=FAILED listed nothing for
+        // a Mojaloop batch (PHEE-504); one query covers both.
+        return all ? transferRepository.findAllInBatchOrSubBatches(batchId, pager)
+                : transferRepository.findAllInBatchOrSubBatchesWithStatus(batchId, TransferStatus.valueOf(wanted), pager);
     }
 
     @GetMapping("/batch/transactions")
@@ -300,9 +297,31 @@ public class BatchApi {
     private void saveBatch(Batch batch,Long completed,Long ongoing,Long failed,
                            Long totalTransfers,Long totalAmount,Long totalCompletedAmount,
                            Long totalOngoingAmount,Long totalFailedAmount){
-        // This runs on every read of the batch (bulk-processor and connector-bulk poll it), so it only writes when
-        // something changed: every read used to save the row, racing the importer's writes (PHEE-504)
         String before = figures(batch);
+        saveFigures(batch, completed, ongoing, failed, totalTransfers, totalAmount, totalCompletedAmount, totalOngoingAmount, totalFailedAmount);
+        saveIfChanged(batch, before);
+    }
+
+    /**
+     * Saves the row if anything differs from {@code before}. This runs on every read of the batch (bulk-processor and
+     * connector-bulk poll it): every read used to save the row, racing the importer's writes (PHEE-504).
+     */
+    private void saveIfChanged(Batch batch, String before) {
+        if (!before.equals(figures(batch))) {
+            batch.setResultGeneratedAt(new Date());
+            batchRepository.save(batch);
+        }
+    }
+
+    /** The counts and amounts, to tell whether the batch's outcome changed since the result file was written. */
+    private static String countsOf(Batch batch) {
+        return String.join("|", String.valueOf(batch.getCompleted()), String.valueOf(batch.getFailed()), String.valueOf(batch.getOngoing()),
+                String.valueOf(batch.getTotalTransactions()), String.valueOf(batch.getCompletedAmount()), String.valueOf(batch.getFailedAmount()));
+    }
+
+    private void saveFigures(Batch batch,Long completed,Long ongoing,Long failed,
+                           Long totalTransfers,Long totalAmount,Long totalCompletedAmount,
+                           Long totalOngoingAmount,Long totalFailedAmount){
         batch.setCompleted(completed);
         batch.setFailed(failed);
         batch.setOngoing(ongoing);
@@ -324,10 +343,6 @@ public class BatchApi {
         } else if(failed>0){
             batch.setStatus(BatchStatus.FAILED);
         }
-        if (!before.equals(figures(batch))) {
-            batch.setResultGeneratedAt(new Date());
-            batchRepository.save(batch);
-        }
     }
 
     /** What saveBatch can change, to tell whether a read changed anything. */
@@ -343,9 +358,9 @@ public class BatchApi {
         List<Long> keys = transfers.stream().map(Transfer::getWorkflowInstanceKey).filter(java.util.Objects::nonNull).distinct().toList();
         Map<Long, String> modes = new HashMap<>();
         for (int from = 0; from < keys.size(); from += 1000) {
-            for (Variable variable : variableRepository.findAllByNameAndWorkflowInstanceKeyIn("paymentMode",
+            for (Object[] row : variableRepository.findValuesByNameAndWorkflowInstanceKeyIn("paymentMode",
                     keys.subList(from, Math.min(from + 1000, keys.size())))) {
-                modes.putIfAbsent(variable.getWorkflowInstanceKey(), variable.getValue());
+                modes.putIfAbsent((Long) row[0], (String) row[1]);
             }
         }
         return modes;
@@ -393,7 +408,10 @@ public class BatchApi {
      *         transfers (closedloop stores them under the parent batchId)
      */
     private boolean evaluateBatchSummary(Batch batch) {
+        // taken before the result file is set, so a newly written file is saved even when no count changed
+        String before = figures(batch);
         boolean countedFromParent = false;
+        boolean anyUnfinished = false;
         Long completed = 0L;
         Long failed = 0L;
         Long total = 0L;
@@ -427,6 +445,12 @@ public class BatchApi {
                     }
                 }
                 total++;
+                if (transfer.getStatus() == null || !(TransferStatus.COMPLETED.equals(transfer.getStatus())
+                        || TransferStatus.FAILED.equals(transfer.getStatus())
+                        || TransferStatus.IN_PROGRESS.equals(transfer.getStatus()))) {
+                    // UNKNOWN, EXCEPTION (a Zeebe incident, which can be resolved) or none yet: not final
+                    anyUnfinished = true;
+                }
                 // a transfer with no amount (yet) still counts, with amount 0, instead of failing the whole summary
                 BigDecimal amount = transfer.getAmount() != null ? transfer.getAmount() : BigDecimal.ZERO;
                 totalAmount = totalAmount.add(amount);
@@ -446,13 +470,22 @@ public class BatchApi {
                     }
                 }
             }
-        // Written once the batch has finished: it was written the first time anyone read the batch, even mid-run, and
-        // never again, so it showed whatever the statuses were then (PHEE-504).
-        boolean finished = total > 0 && ongoing == 0;
-        if (finished && (batch.getResult_file() == null || batch.getResult_file().isEmpty())) {
-            batch.setResult_file(createDetailsFile(transfers));
+        // Written when the batch has finished, and again whenever its figures change after that: it was written the first
+        // time anyone read the batch, even mid-run, and never again. A closedloop batch's transfers all have a
+        // completedAt, so a read during the importer's insert loop looks finished; the next read, with more
+        // transfers, rewrites the file (PHEE-504).
+        boolean finished = total > 0 && ongoing == 0 && !anyUnfinished;
+        String countsBefore = countsOf(batch);
+        saveFigures(batch, completed, ongoing, failed, total, totalAmount.longValue(), completedAmount.longValue(), ongoingAmount.longValue(),
+                failedAmount.longValue());
+        boolean noFile = batch.getResult_file() == null || batch.getResult_file().isEmpty();
+        if (finished && (noFile || !countsBefore.equals(countsOf(batch)))) {
+            String file = createDetailsFile(transfers);
+            if (file != null) {
+                batch.setResult_file(file);
+            }
         }
-        saveBatch(batch, completed, ongoing, failed, total, totalAmount.longValue(), completedAmount.longValue(), ongoingAmount.longValue(), failedAmount.longValue());
+        saveIfChanged(batch, before);
         return countedFromParent;
     }
     private Batch getParentBatchSummary(List<Batch> batches){
@@ -504,15 +537,18 @@ public class BatchApi {
     /**
      * A batch with sub-batches (Mojaloop) has its transfers under the sub-batch IDs, and the download link reads the
      * parent's result file. That file was written from the parent's own transfers, so it had no rows; it is written
-     * from all the sub-batches' transfers, once none is ongoing (PHEE-504).
+     * from all the sub-batches' transfers once they have all finished, and again if the totals change (PHEE-504).
      */
-    private void writeParentResultFile(Batch parent, List<Batch> batches) {
-        if (parent == null || (parent.getResult_file() != null && !parent.getResult_file().isEmpty())) {
+    private void writeParentResultFile(Batch parent, List<Batch> batches, String countsBefore) {
+        if (parent == null) {
             return;
         }
-        boolean finished = parent.getTotalTransactions() != null && parent.getTotalTransactions() > 0
-                && parent.getOngoing() != null && parent.getOngoing() == 0;
-        if (!finished) {
+        // finished when every sub-batch is (each has its result file, written only when all its transfers are final)
+        boolean finished = parent.getTotalTransactions() != null && parent.getTotalTransactions() > 0 && parent.getOngoing() != null
+                && parent.getOngoing() == 0 && batches.stream().filter(b -> b.getSubBatchId() != null && !b.getSubBatchId().isEmpty())
+                        .allMatch(b -> b.getResult_file() != null && !b.getResult_file().isEmpty());
+        boolean noFile = parent.getResult_file() == null || parent.getResult_file().isEmpty();
+        if (!finished || (!noFile && countsBefore.equals(countsOf(parent)))) {
             return;
         }
         List<Transfer> transfers = new ArrayList<>();
@@ -543,8 +579,15 @@ public class BatchApi {
             }
             if (subBatch.getSubBatchId() == null || subBatch.getSubBatchId().isEmpty()) {
                 parentBatch = subBatch;
+            } else {
+                subBatchCountedFromParent |= evaluateBatchSummary(subBatch);
             }
-            subBatchCountedFromParent |= evaluateBatchSummary(subBatch);
+        }
+        // The parent is evaluated from its own transfers only when it has some: alone, or when a sub-batch was counted
+        // from it (closedloop). A Mojaloop parent has none; evaluating it saved "COMPLETED, 0 of 0" before its
+        // summed totals were saved, two writes per read (PHEE-504).
+        if (parentBatch != null && (batches.size() == 1 || subBatchCountedFromParent)) {
+            evaluateBatchSummary(parentBatch);
         }
         Batch parentBatchSummary = null;
         if(batches.size()==1){
@@ -555,8 +598,9 @@ public class BatchApi {
             // Interim: nothing yet links a transfer to its sub-batch (PHEE-421).
             parentBatchSummary = parentBatch;
         }else{
+            String parentCountsBefore = parentBatch == null ? "" : countsOf(parentBatch);
             parentBatchSummary = getParentBatchSummary(batches);
-            writeParentResultFile(parentBatchSummary, batches);
+            writeParentResultFile(parentBatchSummary, batches, parentCountsBefore);
         }
 
 
