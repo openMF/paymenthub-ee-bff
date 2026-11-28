@@ -336,13 +336,26 @@ public class BatchApi {
         if (batch.getCompletedAt() == null && totalTransfers > 0 && ongoing == 0) {
             batch.setCompletedAt(new Date());
         }
-        if(completed.equals(totalTransfers)){
-            batch.setStatus(BatchStatus.COMPLETED);
-        } else if(ongoing > 0){
-            batch.setStatus(BatchStatus.IN_PROGRESS);
-        } else if(failed>0){
-            batch.setStatus(BatchStatus.FAILED);
+        batch.setStatus(statusOf(batch, completed, ongoing, failed, totalTransfers));
+    }
+
+    /**
+     * A batch whose flow ended at a failure (the importer's note) is FAILED, whatever its transfers say: one that failed
+     * before any transfer started has 0 of 0 completed, and was stored as COMPLETED (PHEE-512). Otherwise as
+     * before: all completed, some ongoing, or some failed; with none of those, the status is left as it is.
+     */
+    static BatchStatus statusOf(Batch batch, Long completed, Long ongoing, Long failed, Long totalTransfers) {
+        if (batch.getNote() != null && batch.getNote().startsWith(FAILED_BATCH_NOTE)) {
+            return BatchStatus.FAILED;
         }
+        if (completed.equals(totalTransfers)) {
+            return BatchStatus.COMPLETED;
+        } else if (ongoing > 0) {
+            return BatchStatus.IN_PROGRESS;
+        } else if (failed > 0) {
+            return BatchStatus.FAILED;
+        }
+        return batch.getStatus();
     }
 
     /** What saveBatch can change, to tell whether a read changed anything. */
