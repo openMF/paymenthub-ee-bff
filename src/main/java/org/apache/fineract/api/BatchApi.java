@@ -167,6 +167,11 @@ public class BatchApi {
             } else {
                 batchPaginatedResponse = batchDbService.getBatch(registeringInstituteId, payerFsp, batchId, pager);
             }
+            // the rows are the stored batches, whose status is written only when someone reads the batch: a batch whose
+            // flow failed shows FAILED (PHEE-512)
+            if (batchPaginatedResponse.getData() != null) {
+                batchPaginatedResponse.getData().stream().filter(BatchFlow::failed).forEach(batch -> batch.setStatus(BatchStatus.FAILED));
+            }
             return batchPaginatedResponse;
         });
     }
