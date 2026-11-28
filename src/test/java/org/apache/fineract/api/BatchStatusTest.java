@@ -34,4 +34,24 @@ class BatchStatusTest {
         assertEquals(BatchStatus.IN_PROGRESS, BatchApi.statusOf(batch(null), 2L, 2L, 0L, 4L));
         assertEquals(BatchStatus.FAILED, BatchApi.statusOf(batch("some other note"), 2L, 0L, 2L, 4L));
     }
+
+    /**
+     * The importer writes the bare note on an incident too; it stays when the incident is resolved and the batch goes
+     * on. Only the end-event form ("...: Event_...Failed") means the flow failed.
+     */
+    @Test
+    void theBareIncidentNoteDoesNotMakeABatchFailed() {
+        assertEquals(BatchStatus.COMPLETED, BatchApi.statusOf(batch(BatchApi.FAILED_BATCH_NOTE), 4L, 0L, 0L, 4L));
+        assertEquals(BatchStatus.IN_PROGRESS, BatchApi.statusOf(batch(BatchApi.FAILED_BATCH_NOTE), 2L, 2L, 0L, 4L));
+    }
+
+    /** The Ops UI's list and detail read the stored status, which is written only when someone reads the batch. */
+    @Test
+    void theShownStatusIsFailedForAFailedFlowWhateverWasStored() {
+        Batch failed = batch(BatchApi.FAILED_BATCH_NOTE + ": Event_BatchFailed");
+        assertEquals("FAILED", org.apache.fineract.operations.BatchFlow.status(failed));
+        Batch running = batch(BatchApi.FAILED_BATCH_NOTE);
+        running.setStatus(BatchStatus.IN_PROGRESS);
+        assertEquals("IN_PROGRESS", org.apache.fineract.operations.BatchFlow.status(running));
+    }
 }

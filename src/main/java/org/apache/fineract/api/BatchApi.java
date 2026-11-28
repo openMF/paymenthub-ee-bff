@@ -52,7 +52,7 @@ import static org.apache.fineract.core.service.OperatorUtils.strip;
 public class BatchApi {
 
     /** Note the importer writes on a batch whose flow failed (incident, or a "Failed" end event). */
-    static final String FAILED_BATCH_NOTE = "Failed Batch Request";
+    static final String FAILED_BATCH_NOTE = BatchFlow.FAILED_BATCH_NOTE;
     @Autowired
     private TransferRepository transferRepository;
 
@@ -345,7 +345,7 @@ public class BatchApi {
      * before: all completed, some ongoing, or some failed; with none of those, the status is left as it is.
      */
     static BatchStatus statusOf(Batch batch, Long completed, Long ongoing, Long failed, Long totalTransfers) {
-        if (batch.getNote() != null && batch.getNote().startsWith(FAILED_BATCH_NOTE)) {
+        if (BatchFlow.failed(batch)) {
             return BatchStatus.FAILED;
         }
         if (completed.equals(totalTransfers)) {
@@ -399,7 +399,7 @@ public class BatchApi {
         response.setModes(modes);
         response.setPurpose("Unknown purpose");
 
-        if (batch.getNote() != null && batch.getNote().startsWith(FAILED_BATCH_NOTE)) {
+        if (BatchFlow.failed(batch)) {
             // the batch flow itself failed (importer note), whatever its transfers say
             response.setStatus("Failed");
         } else if (batch.getCompleted().longValue() == batch.getTotalTransactions().longValue()) {
@@ -678,7 +678,10 @@ public class BatchApi {
                 decimalFormat.format(batchFailedPercent), decimalFormat.format(batchCompletedPercent),
                 batch.getRegisteringInstitutionId(), batch.getPayerFsp(), batch.getCorrelationId());
 
-        if (batch.getTotalTransactions() != null &&
+        // the same rule as GET /batch/{batchId}: a batch whose flow failed is Failed, even with 0 of 0 completed
+        if (BatchFlow.failed(batch)) {
+            batchDTO.setStatus("Failed");
+        } else if (batch.getTotalTransactions() != null &&
                 batch.getCompleted() != null &&
                 batch.getTotalTransactions().longValue() == batch.getCompleted().longValue()) {
             batchDTO.setStatus("COMPLETED");
