@@ -181,6 +181,15 @@ class BeneficiariesApiTest {
         assertEquals(200, api.get("greenbank", "payee-404").getStatusCode().value());
     }
 
+    /** A 404 with Spring's error body is a wrong account-mapper URL, not an unknown payee. */
+    @Test
+    void a404WithABodyIsPassedOnNotReadAsUnknown() {
+        failNextWith = 404;
+
+        assertEquals(404, api.register("greenbank", new BeneficiaryRequest("payee-x", "00", "123456789012", "bank-a")).getStatusCode().value());
+        assertEquals(List.of("GET /beneficiaries/payee-x"), requests);
+    }
+
     private void accountMapper(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
@@ -202,7 +211,8 @@ class BeneficiariesApiTest {
             String payee = path.substring("/beneficiaries/".length());
             Map<String, Object> record = stored.get(tenant + "/" + payee);
             if (record == null && unknownIsNotFound) {
-                reply(exchange, 404, Map.of());
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
                 return;
             }
             if (record == null) {

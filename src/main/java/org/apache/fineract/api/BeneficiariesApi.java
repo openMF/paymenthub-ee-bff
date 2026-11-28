@@ -161,8 +161,9 @@ public class BeneficiariesApi {
     }
 
     /**
-     * An unknown payee is a 404 from an account-mapper with PHEE-506. Older ones answer 200 with empty modality
-     * fields, so a 200 counts as found only with at least one of them set.
+     * An unknown payee is a 404 with no body from an account-mapper with PHEE-506. A 404 with a body (Spring's
+     * error page: a wrong account-mapper URL) is passed on, not read as "not registered". Older account-mappers answer
+     * 200 with empty modality fields, so a 200 counts as found only with at least one of them set.
      */
     private Optional<String> find(String tenantId, String payeeIdentity) {
         String body;
@@ -170,6 +171,9 @@ public class BeneficiariesApi {
             body = restTemplate.exchange(accountMapperUrl + "/beneficiaries/{payeeIdentity}", HttpMethod.GET,
                     new HttpEntity<>(headers(tenantId)), String.class, payeeIdentity).getBody();
         } catch (HttpClientErrorException.NotFound e) {
+            if (e.getResponseBodyAsByteArray().length > 0) {
+                throw e;
+            }
             return Optional.empty();
         }
         Map<String, Object> record = parse(body);
