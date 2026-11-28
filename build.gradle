@@ -82,10 +82,9 @@ dependencies {
     // Ehcache 2 (net.sf.ehcache) removed: Spring 6 dropped EhCacheCacheManager.
     // Caffeine provides the same TTL/max-size semantics (see CacheConfig).
     implementation 'com.github.ben-manes.caffeine:caffeine'
-    // JUnit 5 for the tests added with this migration. Versions from the BOM, and
-    // only the engine: spring-boot-starter-test would pull mockito, assertj, hamcrest
-    // and jsonpath for two tests over pure functions.
-    testImplementation 'org.junit.jupiter:junit-jupiter'
+    // JUnit 5, MockMvc, the servlet mocks, Mockito and AssertJ (versions from the BOM): the API
+    // tests need a real Spring MVC stack and mocked repositories (PHEE-513)
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     implementation 'net.sf.supercsv:super-csv:2.4.0'
     implementation 'com.amazonaws:aws-java-sdk:1.11.486'

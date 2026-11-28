@@ -19,6 +19,7 @@
 package org.apache.fineract.core.service;
 
 import org.apache.commons.lang3.time.StopWatch;
+import org.apache.fineract.organisation.tenant.TenantServerConnection;
 import org.apache.fineract.organisation.tenant.TenantServerConnectionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,12 +84,21 @@ public class TenantAwareHeaderFilter extends GenericFilterBean {
                     tenantIdentifier = request.getParameter(TENANT_IDENTIFIER_REQUEST_PARAM);
                 }
 
-                if (tenantIdentifier == null || tenantIdentifier.length() < 1) {
-                    throw new RuntimeException(
-                            String.format("No tenant identifier found! Add request header: %s or request param: %s", TENANT_IDENTIFIER_REQUEST_HEADER, TENANT_IDENTIFIER_REQUEST_PARAM));
+                TenantServerConnection tenant = tenantIdentifier == null || tenantIdentifier.isBlank() ? null
+                        : this.repository.findOneBySchemaName(tenantIdentifier);
+                if (tenant == null) {
+                    // a client error, not a 500: a missing tenant threw here, and an unknown one failed later. One
+                    // message for both, so the answer doesn't say which tenants exist (PHEE-513)
+                    // written directly: sendError gives the container's HTML page, without the message
+                    response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                    response.setContentType("application/json");
+                    response.setCharacterEncoding("UTF-8");
+                    response.getWriter().write(String.format(
+                            "{\"error\":\"Missing or unknown tenant: set the %s header or the %s request parameter to a configured tenant\"}",
+                            TENANT_IDENTIFIER_REQUEST_HEADER, TENANT_IDENTIFIER_REQUEST_PARAM));
+                    return;
                 }
-
-                ThreadLocalContextUtil.setTenant(this.repository.findOneBySchemaName(tenantIdentifier));
+                ThreadLocalContextUtil.setTenant(tenant);
             }
             chain.doFilter(request, res);
         } catch (Exception e) {
