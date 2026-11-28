@@ -35,6 +35,7 @@ class BeneficiariesApiTest {
     private final List<String> institutionHeaders = new ArrayList<>();
     private final Map<String, Map<String, Object>> stored = new LinkedHashMap<>();
     private int failNextWith;
+    private boolean unknownIsNotFound;
     private int failNextWriteWith;
     private boolean failNextWriteAfterSaving;
     private String lastCallbackUrl;
@@ -169,6 +170,17 @@ class BeneficiariesApiTest {
         return new BeneficiaryRequest("0495822412", modality, address, "bluebank");
     }
 
+    /** PHEE-506: account-mapper answers an unknown payee with 404 now. */
+    @Test
+    void anAccountMapperThatAnswers404ForAnUnknownPayeeWorksTheSame() throws Exception {
+        unknownIsNotFound = true;
+
+        assertEquals(404, api.get("greenbank", "nobody").getStatusCode().value());
+        assertEquals(404, api.update("greenbank", new BeneficiaryRequest("nobody", "00", "123456789012", "bank-a")).getStatusCode().value());
+        assertEquals(201, api.register("greenbank", new BeneficiaryRequest("payee-404", "00", "123456789012", "bank-a")).getStatusCode().value());
+        assertEquals(200, api.get("greenbank", "payee-404").getStatusCode().value());
+    }
+
     private void accountMapper(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String path = exchange.getRequestURI().getPath();
@@ -189,6 +201,10 @@ class BeneficiariesApiTest {
         } else if ("GET".equals(method) && path.startsWith("/beneficiaries/")) {
             String payee = path.substring("/beneficiaries/".length());
             Map<String, Object> record = stored.get(tenant + "/" + payee);
+            if (record == null && unknownIsNotFound) {
+                reply(exchange, 404, Map.of());
+                return;
+            }
             if (record == null) {
                 record = new LinkedHashMap<>();
                 record.put("registeringInstitutionId", tenant);
