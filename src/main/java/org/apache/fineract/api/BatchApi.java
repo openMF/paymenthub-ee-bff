@@ -300,8 +300,8 @@ public class BatchApi {
         return (ResponseEntity<T>) new ResponseEntity<>(response, HttpStatus.OK);
     }
     private void saveBatch(Batch batch,Long completed,Long ongoing,Long failed,
-                           Long totalTransfers,Long totalAmount,Long totalCompletedAmount,
-                           Long totalOngoingAmount,Long totalFailedAmount){
+                           Long totalTransfers,BigDecimal totalAmount,BigDecimal totalCompletedAmount,
+                           BigDecimal totalOngoingAmount,BigDecimal totalFailedAmount){
         String before = figures(batch);
         saveFigures(batch, completed, ongoing, failed, totalTransfers, totalAmount, totalCompletedAmount, totalOngoingAmount, totalFailedAmount);
         saveIfChanged(batch, before);
@@ -321,12 +321,24 @@ public class BatchApi {
     /** The counts and amounts, to tell whether the batch's outcome changed since the result file was written. */
     private static String countsOf(Batch batch) {
         return String.join("|", String.valueOf(batch.getCompleted()), String.valueOf(batch.getFailed()), String.valueOf(batch.getOngoing()),
-                String.valueOf(batch.getTotalTransactions()), String.valueOf(batch.getCompletedAmount()), String.valueOf(batch.getFailedAmount()));
+                String.valueOf(batch.getTotalTransactions()), plain(batch.getCompletedAmount()), plain(batch.getFailedAmount()));
+    }
+
+    /**
+     * An amount without trailing zeros, so a row read back from decimal(19,4) (26.7500) compares equal to the same
+     * figure worked out from the transfers (26.75), and a read that changes nothing doesn't save the row.
+     */
+    static String plain(BigDecimal amount) {
+        return amount == null ? "null" : amount.stripTrailingZeros().toPlainString();
+    }
+
+    private static BigDecimal orZero(BigDecimal amount) {
+        return amount == null ? BigDecimal.ZERO : amount;
     }
 
     private void saveFigures(Batch batch,Long completed,Long ongoing,Long failed,
-                           Long totalTransfers,Long totalAmount,Long totalCompletedAmount,
-                           Long totalOngoingAmount,Long totalFailedAmount){
+                           Long totalTransfers,BigDecimal totalAmount,BigDecimal totalCompletedAmount,
+                           BigDecimal totalOngoingAmount,BigDecimal totalFailedAmount){
         batch.setCompleted(completed);
         batch.setFailed(failed);
         batch.setOngoing(ongoing);
@@ -366,8 +378,8 @@ public class BatchApi {
     /** What saveBatch can change, to tell whether a read changed anything. */
     private static String figures(Batch batch) {
         return String.join("|", String.valueOf(batch.getCompleted()), String.valueOf(batch.getFailed()), String.valueOf(batch.getOngoing()),
-                String.valueOf(batch.getTotalTransactions()), String.valueOf(batch.getTotalAmount()), String.valueOf(batch.getCompletedAmount()),
-                String.valueOf(batch.getOngoingAmount()), String.valueOf(batch.getFailedAmount()), String.valueOf(batch.getCompletedAt()),
+                String.valueOf(batch.getTotalTransactions()), plain(batch.getTotalAmount()), plain(batch.getCompletedAmount()),
+                plain(batch.getOngoingAmount()), plain(batch.getFailedAmount()), String.valueOf(batch.getCompletedAt()),
                 String.valueOf(batch.getStatus()), String.valueOf(batch.getResult_file()));
     }
 
@@ -395,12 +407,13 @@ public class BatchApi {
 
         BatchDTO response = new BatchDTO(batch.getBatchId(),
                 batch.getRequestId(), batch.getTotalTransactions(), batch.getOngoing(),
-                batch.getFailed(), batch.getCompleted(),BigDecimal.valueOf(batch.getTotalAmount()),BigDecimal.valueOf(batch.getCompletedAmount()),
-                BigDecimal.valueOf(batch.getOngoingAmount()), BigDecimal.valueOf(batch.getFailedAmount()), batch.getResult_file(), batch.getNote(),
+                batch.getFailed(), batch.getCompleted(),orZero(batch.getTotalAmount()),orZero(batch.getCompletedAmount()),
+                orZero(batch.getOngoingAmount()), orZero(batch.getFailedAmount()), batch.getResult_file(), batch.getNote(),
                 batchFailedPercent.toString(),batchCompletedPercent.toString(), batch.getRegisteringInstitutionId(),
                 batch.getPayerFsp(), batch.getCorrelationId());
 
         response.setCreatedAt("" + batch.getStartedAt());
+        response.setCurrency(batch.getCurrency());
         response.setModes(modes);
         response.setPurpose("Unknown purpose");
 
@@ -494,8 +507,7 @@ public class BatchApi {
         // transfers, rewrites the file (PHEE-504).
         boolean finished = total > 0 && ongoing == 0 && !anyUnfinished;
         String countsBefore = countsOf(batch);
-        saveFigures(batch, completed, ongoing, failed, total, totalAmount.longValue(), completedAmount.longValue(), ongoingAmount.longValue(),
-                failedAmount.longValue());
+        saveFigures(batch, completed, ongoing, failed, total, totalAmount, completedAmount, ongoingAmount, failedAmount);
         boolean noFile = batch.getResult_file() == null || batch.getResult_file().isEmpty();
         if (finished && (noFile || !countsBefore.equals(countsOf(batch)))) {
             String file = createDetailsFile(transfers);
@@ -533,19 +545,19 @@ public class BatchApi {
             }
             if (bt.getFailed() != null) {
                 subBatchFailed += bt.getFailed();
-                failedAmount = failedAmount.add(BigDecimal.valueOf(bt.getFailedAmount()));
+                failedAmount = failedAmount.add(orZero(bt.getFailedAmount()));
             }
             if (bt.getCompleted() != null) {
                 subBatchCompleted += bt.getCompleted();
-                completedAmount = completedAmount.add(BigDecimal.valueOf(bt.getCompletedAmount()));
+                completedAmount = completedAmount.add(orZero(bt.getCompletedAmount()));
             }
             if (bt.getOngoing() != null) {
                 subBatchOngoing += bt.getOngoing();
-                ongoingAmount = ongoingAmount.add(BigDecimal.valueOf(bt.getOngoingAmount()));
+                ongoingAmount = ongoingAmount.add(orZero(bt.getOngoingAmount()));
             }
             if (bt.getTotalTransactions() != null) {
                 subBatchTotal += bt.getTotalTransactions();
-                totalAmount = totalAmount.add(BigDecimal.valueOf(bt.getTotalAmount()));
+                totalAmount = totalAmount.add(orZero(bt.getTotalAmount()));
             }
         }
         if (parentBatch != null) {
@@ -562,7 +574,7 @@ public class BatchApi {
             totalAmount = totalAmount.add(own.totalAmount());
         }
         saveBatch(parentBatch,subBatchCompleted,subBatchOngoing,subBatchFailed,subBatchTotal,
-                totalAmount.longValue(),completedAmount.longValue(),ongoingAmount.longValue(),failedAmount.longValue());
+                totalAmount,completedAmount,ongoingAmount,failedAmount);
         return  parentBatch;
     }
 
@@ -741,23 +753,17 @@ public class BatchApi {
         DecimalFormat decimalFormat = new DecimalFormat("#.##");
         decimalFormat.setRoundingMode(RoundingMode.FLOOR);
 
-        Optional<Long> totalAmount = Optional.ofNullable(batch.getTotalAmount());
-        Optional<Long> completedAmount = Optional.ofNullable(batch.getCompletedAmount());
-        Optional<Long> ongoingAmount = Optional.ofNullable(batch.getOngoingAmount());
-        Optional<Long> failedAmount = Optional.ofNullable(batch.getFailedAmount());
-
-        Long nullValue = 0L;
-
         BatchDTO batchDTO = new BatchDTO(batch.getBatchId(),
                 batch.getRequestId(), batch.getTotalTransactions(), batch.getOngoing(),
                 batch.getFailed(), batch.getCompleted(),
-                BigDecimal.valueOf(totalAmount.orElse(nullValue)),
-                BigDecimal.valueOf(completedAmount.orElse(nullValue)),
-                BigDecimal.valueOf(ongoingAmount.orElse(nullValue)),
-                BigDecimal.valueOf(failedAmount.orElse(nullValue)),
+                orZero(batch.getTotalAmount()),
+                orZero(batch.getCompletedAmount()),
+                orZero(batch.getOngoingAmount()),
+                orZero(batch.getFailedAmount()),
                 batch.getResult_file(), batch.getNote(),
                 decimalFormat.format(batchFailedPercent), decimalFormat.format(batchCompletedPercent),
                 batch.getRegisteringInstitutionId(), batch.getPayerFsp(), batch.getCorrelationId());
+        batchDTO.setCurrency(batch.getCurrency());
 
         // the same rule as GET /batch/{batchId}: a batch whose flow failed is Failed, even with 0 of 0 completed
         if (BatchFlow.failed(batch)) {

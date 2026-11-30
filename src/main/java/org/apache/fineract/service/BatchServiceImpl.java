@@ -27,8 +27,6 @@ public class BatchServiceImpl implements BatchService{
     private BatchRepository batchRepository;
     @Autowired
     private TransferRepository transferRepository;
-    private static long subBatchAmount;
-    private static long subBatchCount;
     private static Set<String> payeeFspSet;
 
 
@@ -42,9 +40,10 @@ public class BatchServiceImpl implements BatchService{
         }
 
         BatchAndSubBatchSummaryResponse response = new BatchAndSubBatchSummaryResponse();
-        subBatchCount=0;
-        subBatchAmount=0;
         Long totalSubBatch = 0L;
+        // per request: these were static fields shared by every request
+        long approvedCount = 0;
+        BigDecimal approvedAmount = BigDecimal.ZERO;
 
         for(Batch batch : batchAndSubBatches){
             if(StringUtils.isEmpty(batch.getSubBatchId())){
@@ -52,12 +51,14 @@ public class BatchServiceImpl implements BatchService{
             }
             else{
                 SubBatchSummary subBatchSummary = updateResponseWithSubBatchInfo(batch, response);
+                approvedCount += batch.getApprovedCount() != null ? batch.getApprovedCount() : 0;
+                approvedAmount = approvedAmount.add(orZero(batch.getApprovedAmount()));
                 totalSubBatch++;
                 response.getSubBatchSummaryList().add(subBatchSummary);
             }
         }
-        response.setApprovedTransactionCount(subBatchCount);
-        response.setApprovedAmount(subBatchAmount);
+        response.setApprovedTransactionCount(approvedCount);
+        response.setApprovedAmount(approvedAmount);
         response.setTotalSubBatches(totalSubBatch);
 
         return response;
@@ -73,8 +74,6 @@ public class BatchServiceImpl implements BatchService{
         }
         List<Instruction> allInstructions =  new ArrayList<>();
         PaymentBatchDetail response = new PaymentBatchDetail();
-        subBatchCount = 0;
-        subBatchAmount = 0;
         List<SubBatchSummary> subBatchSummaryList = new ArrayList<>();
         if (batchAndSubBatches.size() == 1) {
             //Batch batch = batchAndSubBatches.get(0);
@@ -122,7 +121,8 @@ public class BatchServiceImpl implements BatchService{
             subBatchSummaryList.add(subBatch);
         }*/
         response.setInstructionList(allInstructions);
-        response.setTotalInstruction(subBatchCount);
+        // was the static approved count (reset to 0 above), not the instructions counted here
+        response.setTotalInstruction(totalInstruction);
         response.setSubBatchList(subBatchSummaryList);
         return response;
     }
@@ -222,6 +222,7 @@ public class BatchServiceImpl implements BatchService{
         response.setBatchId(batch.getBatchId());
         response.setPayerFsp(batch.getPayerFsp());
         response.setTotalBatchAmount(batch.getTotalAmount());
+        response.setCurrency(batch.getCurrency());
         response.setReportGeneratedAt(LocalDateTime.now().toString());
         response.setStartedAt(batch.getStartedAt());
         response.setCompletedAt(batch.getCompletedAt());
@@ -232,10 +233,10 @@ public class BatchServiceImpl implements BatchService{
         response.setOngoing(batch.getOngoing());
         response.setSuccessful(batch.getCompleted());
         response.setTotal(batch.getTotalTransactions());
-        response.setTotalAmount(BigDecimal.valueOf(batch.getTotalAmount()));
-        response.setSuccessfulAmount(BigDecimal.valueOf(batch.getCompletedAmount()));
-        response.setFailedAmount(BigDecimal.valueOf(batch.getFailedAmount()));
-        response.setPendingAmount(BigDecimal.valueOf(batch.getOngoingAmount()));
+        response.setTotalAmount(orZero(batch.getTotalAmount()));
+        response.setSuccessfulAmount(orZero(batch.getCompletedAmount()));
+        response.setFailedAmount(orZero(batch.getFailedAmount()));
+        response.setPendingAmount(orZero(batch.getOngoingAmount()));
     }
     private SubBatchSummary updateSubBatchPaymentDetail(Batch batch, PaymentBatchDetail response){
         SubBatchSummary subBatch = new SubBatchSummary();
@@ -245,7 +246,8 @@ public class BatchServiceImpl implements BatchService{
         if(!transferList.isEmpty()) {
             subBatch.setBudgetAccount(transferList.get(0).getPayerPartyId() != null ? transferList.get(0).getPayerPartyId() : null);
         }
-        subBatch.setTotalAmount(batch.getTotalAmount()!=null? BigDecimal.valueOf(batch.getTotalAmount()): BigDecimal.valueOf(0));
+        subBatch.setTotalAmount(orZero(batch.getTotalAmount()));
+        subBatch.setCurrency(batch.getCurrency());
         subBatch.setTotal(batch.getTotalTransactions()!=null ? batch.getTotalTransactions(): 0 );
         subBatch.setPayeeFspSet(payeeFspSet);
         return subBatch;
@@ -274,13 +276,14 @@ public class BatchServiceImpl implements BatchService{
             subBatchSummary.setRequestId(batch.getRequestId());
 
             subBatchSummary.setTotal(batch.getTotalTransactions() != null ? batch.getTotalTransactions() : 0);
-            subBatchSummary.setTotalAmount(BigDecimal.valueOf(batch.getTotalAmount() != null ? batch.getTotalAmount() : 0));
+            subBatchSummary.setTotalAmount(orZero(batch.getTotalAmount()));
+            subBatchSummary.setCurrency(batch.getCurrency());
             subBatchSummary.setOngoing(batch.getOngoing() != null ? batch.getOngoing() : 0);
-            subBatchSummary.setPendingAmount(BigDecimal.valueOf(batch.getOngoingAmount() != null ? batch.getOngoingAmount() : 0));
+            subBatchSummary.setPendingAmount(orZero(batch.getOngoingAmount()));
             subBatchSummary.setSuccessful(batch.getCompleted() != null ? batch.getCompleted() : 0);
-            subBatchSummary.setSuccessfulAmount(BigDecimal.valueOf(batch.getCompletedAmount() != null ? batch.getCompletedAmount() : 0));
+            subBatchSummary.setSuccessfulAmount(orZero(batch.getCompletedAmount()));
             subBatchSummary.setFailed(batch.getFailed() != null ? batch.getFailed() : 0);
-            subBatchSummary.setFailedAmount(BigDecimal.valueOf(batch.getFailedAmount() != null ? batch.getFailedAmount() : 0));
+            subBatchSummary.setFailedAmount(orZero(batch.getFailedAmount()));
             subBatchSummary.setFile(batch.getRequestFile());
             subBatchSummary.setNotes(batch.getNote());
             subBatchSummary.setCreatedAt(batch.getStartedAt() != null ? batch.getStartedAt().toString() : null);
@@ -292,8 +295,6 @@ public class BatchServiceImpl implements BatchService{
             subBatchSummary.setApprovedAmount(batch.getApprovedAmount());
             subBatchSummary.setApprovedTransactionCount(batch.getApprovedCount());
             subBatchSummary.setPayerFsp(batch.getPayerFsp());
-            subBatchAmount += batch.getApprovedAmount() != null ? batch.getApprovedAmount() : 0;
-            subBatchCount += batch.getApprovedCount() != null ? batch.getApprovedCount() : 0;
             List<Transfer> transferList =  transferRepository.findAllByBatchId(batch.getSubBatchId());
             Set<String> payeeFspSet = new HashSet<>();
             for (Transfer transfer : transferList) {
@@ -327,13 +328,14 @@ public class BatchServiceImpl implements BatchService{
             response.setRequestId(batch.getRequestId());
 
             response.setTotal(batch.getTotalTransactions() != null ? batch.getTotalTransactions() : 0);
-            response.setTotalAmount(BigDecimal.valueOf(batch.getTotalAmount() != null ? batch.getTotalAmount() : 0));
+            response.setTotalAmount(orZero(batch.getTotalAmount()));
+            response.setCurrency(batch.getCurrency());
             response.setOngoing(batch.getOngoing() != null ? batch.getOngoing() : 0);
-            response.setPendingAmount(BigDecimal.valueOf(batch.getOngoingAmount() != null ? batch.getOngoingAmount() :0));
+            response.setPendingAmount(orZero(batch.getOngoingAmount()));
             response.setSuccessful(batch.getCompleted() != null ? batch.getCompleted() : 0);
-            response.setSuccessfulAmount(BigDecimal.valueOf(batch.getCompletedAmount() !=null ? batch.getCompletedAmount(): 0));
+            response.setSuccessfulAmount(orZero(batch.getCompletedAmount()));
             response.setFailed(batch.getFailed() != null ? batch.getFailed() : 0);
-            response.setFailedAmount(BigDecimal.valueOf(batch.getFailedAmount()!= null ? batch.getFailedAmount() : 0));
+            response.setFailedAmount(orZero(batch.getFailedAmount()));
             response.setFile(batch.getResult_file());
             response.setNotes(batch.getNote());
 
@@ -344,7 +346,7 @@ public class BatchServiceImpl implements BatchService{
             response.setSuccessPercentage(decimalFormat.format(batchSuccessPercent));
             response.setFailedPercentage(decimalFormat.format(batchFailedPercent));
             response.setApprovedTransactionCount(batch.getApprovedCount() != null ? batch.getApprovedCount() : 0);
-            response.setApprovedAmount(batch.getApprovedAmount()!= null ? batch.getApprovedAmount() : 0);
+            response.setApprovedAmount(orZero(batch.getApprovedAmount()));
             response.setPayerFsp(batch.getPayerFsp()!= null ? batch.getPayerFsp(): null);
             response.setGeneratedAt(LocalDateTime.now().toString());
             response.setTotalInstructionCount(transferRepository.countAllByBatchId(batch.getBatchId()));
@@ -355,5 +357,9 @@ public class BatchServiceImpl implements BatchService{
 
 
         }
+    }
+
+    private static BigDecimal orZero(BigDecimal amount) {
+        return amount == null ? BigDecimal.ZERO : amount;
     }
 }

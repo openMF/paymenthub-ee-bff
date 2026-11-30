@@ -102,52 +102,6 @@ public interface BatchRepository extends JpaRepository<Batch, Long>, JpaSpecific
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalTransactionsDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
-    @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
-            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalAmount(String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
-            "WHERE bt.startedAt >= :dateFrom AND " +
-            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalAmountDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
-            "WHERE bt.startedAt <= :dateTo AND " +
-            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalAmountDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
-            "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalAmountDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
-            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalApprovedAmount(String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
-            "WHERE bt.startedAt >= :dateFrom AND " +
-            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalApprovedAmountDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
-            "WHERE bt.startedAt <= :dateTo AND " +
-            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalApprovedAmountDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
-
-    @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
-            "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
-            "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
-    Optional<Long> getTotalApprovedAmountDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
-
     @Query(value = "SELECT SUM(bt.approvedCount) FROM Batch bt " +
             "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
@@ -170,4 +124,23 @@ public interface BatchRepository extends JpaRepository<Batch, Long>, JpaSpecific
             "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedCountDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
+
+    // Totals per currency (PHEE-529): amounts in different currencies aren't added together.
+    String CURRENCY_TOTALS = "SELECT NEW org.apache.fineract.operations.CurrencyTotal(bt.currency, COUNT(bt), "
+            + "SUM(bt.totalAmount), SUM(bt.approvedAmount)) FROM Batch bt WHERE ";
+    String CURRENCY_TOTALS_FILTER = "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND "
+            + "(:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND "
+            + "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL GROUP BY bt.currency ORDER BY bt.currency";
+
+    @Query(value = CURRENCY_TOTALS + CURRENCY_TOTALS_FILTER)
+    List<CurrencyTotal> getCurrencyTotals(String registeringInstitutionId, String payerFsp, String batchId);
+
+    @Query(value = CURRENCY_TOTALS + "bt.startedAt >= :dateFrom AND " + CURRENCY_TOTALS_FILTER)
+    List<CurrencyTotal> getCurrencyTotalsDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
+
+    @Query(value = CURRENCY_TOTALS + "bt.startedAt <= :dateTo AND " + CURRENCY_TOTALS_FILTER)
+    List<CurrencyTotal> getCurrencyTotalsDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
+
+    @Query(value = CURRENCY_TOTALS + "bt.startedAt BETWEEN :dateFrom AND :dateTo AND " + CURRENCY_TOTALS_FILTER)
+    List<CurrencyTotal> getCurrencyTotalsDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 }

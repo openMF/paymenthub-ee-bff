@@ -58,7 +58,8 @@ public class SubBatchSummary {
 
     private String payerFsp;
 
-    private Long approvedAmount;
+    private BigDecimal approvedAmount;
+    private String currency;
 
     private Long approvedTransactionCount;
 

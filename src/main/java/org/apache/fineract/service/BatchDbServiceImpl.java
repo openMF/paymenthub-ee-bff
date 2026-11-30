@@ -3,6 +3,7 @@ package org.apache.fineract.service;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.operations.Batch;
+import org.apache.fineract.operations.CurrencyTotal;
 import org.apache.fineract.operations.BatchPaginatedResponse;
 import org.apache.fineract.operations.BatchRepository;
 import org.apache.fineract.organisation.tenant.TenantServerConnection;
@@ -42,10 +43,10 @@ public class BatchDbServiceImpl implements BatchDbService {
                                 startDateObject, endDateObject,
                                 registeringInstitutionId, payerFsp, batchId);
                     });
-            CompletableFuture<Optional<Long>> totalAmountAsync =
+            CompletableFuture<List<CurrencyTotal>> currencyTotalsAsync =
                     CompletableFuture.supplyAsync(() -> {
                         ThreadLocalContextUtil.setTenant(connection);
-                        return batchRepository.getTotalAmountDateBetween(
+                        return batchRepository.getCurrencyTotalsDateBetween(
                                 startDateObject, endDateObject,
                                 registeringInstitutionId, payerFsp, batchId);
                     });
@@ -63,13 +64,6 @@ public class BatchDbServiceImpl implements BatchDbService {
                                 startDateObject, endDateObject,
                                 registeringInstitutionId, payerFsp, batchId);
                     });
-            CompletableFuture<Optional<Long>> totalApprovedAmountAsync =
-                    CompletableFuture.supplyAsync(() -> {
-                        ThreadLocalContextUtil.setTenant(connection);
-                        return batchRepository.getTotalApprovedAmountDateBetween(
-                                startDateObject, endDateObject,
-                                registeringInstitutionId, payerFsp, batchId);
-                    });
             CompletableFuture<List<Batch>> batchesAsync =
                     CompletableFuture.supplyAsync(() -> {
                         ThreadLocalContextUtil.setTenant(connection);
@@ -79,20 +73,18 @@ public class BatchDbServiceImpl implements BatchDbService {
                                 pager);
                     });
 
-            CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, totalAmountAsync,
-                    totalBatchesAsync, totalApprovedCountAsync, totalApprovedAmountAsync, batchesAsync);
+            CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, currencyTotalsAsync,
+                    totalBatchesAsync, totalApprovedCountAsync, batchesAsync);
             allTasks.join();
 
             Optional<Long> totalTransactions = totalTransactionsAsync.join();
-            Optional<Long> totalAmount = totalAmountAsync.join();
+            List<CurrencyTotal> currencyTotals = currencyTotalsAsync.join();
             Optional<Long> totalBatches = totalBatchesAsync.join();
             Optional<Long> totalApprovedCount = totalApprovedCountAsync.join();
-            Optional<Long> totalApprovedAmount = totalApprovedAmountAsync.join();
             List<Batch> batches = batchesAsync.join();
 
             return getBatchPaginatedResponseInstance(totalBatches.orElse(0L), totalTransactions.orElse(0L),
-                    totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
-                    totalApprovedAmount.orElse(0L), 10, batches);
+                    currencyTotals, totalApprovedCount.orElse(0L), 10, batches);
         } catch (Exception e) {
             // the dates are checked before this runs (BatchApi, QueryParams); a failure here is a database or async
             // failure, which answered 200 with an empty body (PHEE-504)
@@ -109,9 +101,9 @@ public class BatchDbServiceImpl implements BatchDbService {
             ThreadLocalContextUtil.setTenant(connection);
             return batchRepository.getTotalTransactions(registeringInstitutionId, payerFsp, batchId);
         });
-        CompletableFuture<Optional<Long>> totalAmountAsync = CompletableFuture.supplyAsync(() -> {
+        CompletableFuture<List<CurrencyTotal>> currencyTotalsAsync = CompletableFuture.supplyAsync(() -> {
             ThreadLocalContextUtil.setTenant(connection);
-            return batchRepository.getTotalAmount(registeringInstitutionId, payerFsp, batchId);
+            return batchRepository.getCurrencyTotals(registeringInstitutionId, payerFsp, batchId);
         });
         CompletableFuture<Optional<Long>> totalBatchesAsync = CompletableFuture.supplyAsync(() -> {
             ThreadLocalContextUtil.setTenant(connection);
@@ -121,28 +113,22 @@ public class BatchDbServiceImpl implements BatchDbService {
             ThreadLocalContextUtil.setTenant(connection);
             return batchRepository.getTotalApprovedCount(registeringInstitutionId, payerFsp, batchId);
         });
-        CompletableFuture<Optional<Long>> totalApprovedAmountAsync = CompletableFuture.supplyAsync(() -> {
-            ThreadLocalContextUtil.setTenant(connection);
-            return batchRepository.getTotalApprovedAmount(registeringInstitutionId, payerFsp, batchId);
-        });
         CompletableFuture<List<Batch>> batchesAsync = CompletableFuture.supplyAsync(() -> {
             ThreadLocalContextUtil.setTenant(connection);
             return batchRepository.findAllBatch(registeringInstitutionId, payerFsp, batchId, pager);
         });
 
-        CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, totalAmountAsync,
-                totalBatchesAsync, totalApprovedCountAsync, totalApprovedAmountAsync, batchesAsync);
+        CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, currencyTotalsAsync,
+                totalBatchesAsync, totalApprovedCountAsync, batchesAsync);
         allTasks.join();
 
         Optional<Long> totalTransactions = totalTransactionsAsync.join();
-        Optional<Long> totalAmount = totalAmountAsync.join();
+        List<CurrencyTotal> currencyTotals = currencyTotalsAsync.join();
         Optional<Long> totalBatches = totalBatchesAsync.join();
         Optional<Long> totalApprovedCount = totalApprovedCountAsync.join();
-        Optional<Long> totalApprovedAmount = totalApprovedAmountAsync.join();
         List<Batch> batches = batchesAsync.join();
         return getBatchPaginatedResponseInstance(totalBatches.orElse(0L), totalTransactions.orElse(0L),
-                totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
-                totalApprovedAmount.orElse(0L), 10, batches);
+                currencyTotals, totalApprovedCount.orElse(0L), 10, batches);
     }
 
     @Override
@@ -157,9 +143,9 @@ public class BatchDbServiceImpl implements BatchDbService {
                        endDateObject,
                        registeringInstitutionId, payerFsp, batchId);
             });
-            CompletableFuture<Optional<Long>> totalAmountAsync = CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<List<CurrencyTotal>> currencyTotalsAsync = CompletableFuture.supplyAsync(() -> {
                 ThreadLocalContextUtil.setTenant(connection);
-                return batchRepository.getTotalAmountDateTo(
+                return batchRepository.getCurrencyTotalsDateTo(
                         endDateObject,
                         registeringInstitutionId, payerFsp, batchId);
             });
@@ -175,12 +161,6 @@ public class BatchDbServiceImpl implements BatchDbService {
                         endDateObject,
                         registeringInstitutionId, payerFsp, batchId);
             });
-            CompletableFuture<Optional<Long>> totalApprovedAmountAsync = CompletableFuture.supplyAsync(() -> {
-                ThreadLocalContextUtil.setTenant(connection);
-                return batchRepository.getTotalApprovedAmountDateTo(
-                        endDateObject,
-                        registeringInstitutionId, payerFsp, batchId);
-            });
             CompletableFuture<List<Batch>> batchesAsync = CompletableFuture.supplyAsync(() -> {
                 ThreadLocalContextUtil.setTenant(connection);
                 return batchRepository.findAllFilterDateTo(
@@ -188,19 +168,17 @@ public class BatchDbServiceImpl implements BatchDbService {
                         registeringInstitutionId, payerFsp, batchId, pager);
             });
 
-            CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, totalAmountAsync,
-                    totalBatchesAsync, totalApprovedCountAsync, totalApprovedAmountAsync, batchesAsync);
+            CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, currencyTotalsAsync,
+                    totalBatchesAsync, totalApprovedCountAsync, batchesAsync);
             allTasks.join();
 
             Optional<Long> totalTransactions = totalTransactionsAsync.join();
-            Optional<Long> totalAmount = totalAmountAsync.join();
+            List<CurrencyTotal> currencyTotals = currencyTotalsAsync.join();
             Optional<Long> totalBatches = totalBatchesAsync.join();
             Optional<Long> totalApprovedCount = totalApprovedCountAsync.join();
-            Optional<Long> totalApprovedAmount = totalApprovedAmountAsync.join();
             List<Batch> batches = batchesAsync.join();
             return getBatchPaginatedResponseInstance(totalBatches.orElse(0L), totalTransactions.orElse(0L),
-                    totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
-                    totalApprovedAmount.orElse(0L), 10, batches);
+                    currencyTotals, totalApprovedCount.orElse(0L), 10, batches);
         } catch (Exception e) {
             // the dates are checked before this runs (BatchApi, QueryParams); a failure here is a database or async
             // failure, which answered 200 with an empty body (PHEE-504)
@@ -220,9 +198,9 @@ public class BatchDbServiceImpl implements BatchDbService {
                         startDateObject,
                         registeringInstitutionId, payerFsp, batchId);
             });
-            CompletableFuture<Optional<Long>> totalAmountAsync = CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<List<CurrencyTotal>> currencyTotalsAsync = CompletableFuture.supplyAsync(() -> {
                 ThreadLocalContextUtil.setTenant(connection);
-                return  batchRepository.getTotalAmountDateFrom(
+                return batchRepository.getCurrencyTotalsDateFrom(
                         startDateObject,
                         registeringInstitutionId, payerFsp, batchId);
             });
@@ -238,12 +216,6 @@ public class BatchDbServiceImpl implements BatchDbService {
                         startDateObject,
                         registeringInstitutionId, payerFsp, batchId);
             });
-            CompletableFuture<Optional<Long>> totalApprovedAmountAsync = CompletableFuture.supplyAsync(() -> {
-                ThreadLocalContextUtil.setTenant(connection);
-                return  batchRepository.getTotalApprovedAmountDateFrom(
-                        startDateObject,
-                        registeringInstitutionId, payerFsp, batchId);
-            });
             CompletableFuture<List<Batch>> batchesAsync = CompletableFuture.supplyAsync(() -> {
                 ThreadLocalContextUtil.setTenant(connection);
                 return batchRepository.findAllFilterDateFrom(
@@ -251,19 +223,17 @@ public class BatchDbServiceImpl implements BatchDbService {
                         registeringInstitutionId, payerFsp, batchId, pager);
             });
 
-            CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, totalAmountAsync,
-                    totalBatchesAsync, totalApprovedCountAsync, totalApprovedAmountAsync, batchesAsync);
+            CompletableFuture<Void> allTasks = CompletableFuture.allOf(totalTransactionsAsync, currencyTotalsAsync,
+                    totalBatchesAsync, totalApprovedCountAsync, batchesAsync);
             allTasks.join();
 
             Optional<Long> totalTransactions = totalTransactionsAsync.join();
-            Optional<Long> totalAmount = totalAmountAsync.join();
+            List<CurrencyTotal> currencyTotals = currencyTotalsAsync.join();
             Optional<Long> totalBatches = totalBatchesAsync.join();
             Optional<Long> totalApprovedCount = totalApprovedCountAsync.join();
-            Optional<Long> totalApprovedAmount = totalApprovedAmountAsync.join();
             List<Batch> batches = batchesAsync.join();
             return getBatchPaginatedResponseInstance(totalBatches.orElse(0L), totalTransactions.orElse(0L),
-                    totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
-                    totalApprovedAmount.orElse(0L), 10, batches);
+                    currencyTotals, totalApprovedCount.orElse(0L), 10, batches);
         } catch (Exception e) {
             // the dates are checked before this runs (BatchApi, QueryParams); a failure here is a database or async
             // failure, which answered 200 with an empty body (PHEE-504)
@@ -273,18 +243,16 @@ public class BatchDbServiceImpl implements BatchDbService {
 
 
     private BatchPaginatedResponse getBatchPaginatedResponseInstance(long totalBatches, long totalTransactions,
-                                                                     long totalAmount, long totalApprovedCount,
-                                                                     long totalApprovedAmount,
+                                                                     List<CurrencyTotal> currencyTotals, long totalApprovedCount,
                                                                      long totalSubBatchesCreated, List<Batch> batches) {
-        log.info("TotalBatch: {}, TotalTransactions: {}, Total Amount: {}, Batches: {}",
-                totalBatches, totalTransactions, totalAmount, batches.size());
+        log.info("TotalBatch: {}, TotalTransactions: {}, Totals: {}, Batches: {}",
+                totalBatches, totalTransactions, currencyTotals, batches.size());
         BatchPaginatedResponse batchPaginatedResponse = new BatchPaginatedResponse();
         batchPaginatedResponse.setData(batches);
         batchPaginatedResponse.setTotalBatches(totalBatches);
         batchPaginatedResponse.setTotalTransactions(totalTransactions);
-        batchPaginatedResponse.setTotalAmount(totalAmount);
+        batchPaginatedResponse.setTotalsByCurrency(currencyTotals);
         batchPaginatedResponse.setTotalApprovedCount(totalApprovedCount);
-        batchPaginatedResponse.setTotalApprovedAmount(totalApprovedAmount);
         batchPaginatedResponse.setTotalSubBatchesCreated(totalSubBatchesCreated);
         return batchPaginatedResponse;
     }
