@@ -1,25 +1,28 @@
 package org.apache.fineract.operations;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.Query;
 import java.lang.reflect.Method;
-import java.lang.reflect.Parameter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import org.hibernate.cfg.Configuration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 
 /**
- * Runs every {@link BatchRepository} query that takes the list filters against an in-memory database (PHEE-503).
- * A filter left at its {@code "%"} default has to match a batch whose registering institution or payer FSP is
- * NULL; a real filter value still filters.
+ * Calls every {@link BatchRepository} query that takes the list filters, through Spring Data's repository proxy as the
+ * bff does, against an in-memory database (PHEE-503). A filter left at {@link BatchRepository#ANY} has to match
+ * a batch whose registering institution or payer FSP is NULL; a real filter value still filters. H2 stands in for
+ * MySQL here; the change was also checked against MySQL on Gazelle.
  */
 class BatchRepositoryFilterTest {
 
@@ -62,11 +65,11 @@ class BatchRepositoryFilterTest {
         return b;
     }
 
-    /** The filtering queries: each takes the batch id filter. */
+    /** The filtering queries: each takes the batch ID filter. */
     private static List<Method> filterQueries() {
         List<Method> methods = new ArrayList<>();
         for (Method m : BatchRepository.class.getDeclaredMethods()) {
-            org.springframework.data.jpa.repository.Query q = m.getAnnotation(org.springframework.data.jpa.repository.Query.class);
+            Query q = m.getAnnotation(Query.class);
             if (q != null && q.value().contains("LIKE :batchId")) {
                 methods.add(m);
             }
@@ -74,58 +77,59 @@ class BatchRepositoryFilterTest {
         return methods;
     }
 
-    /** Runs the method's JPQL with these filters and a window around T0; returns the row count or the sum. */
-    private static long run(Method method, String institution, String payerFsp) {
-        String jpql = method.getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+    /** A sum of amounts, where each batch holds 10, rather than a count. */
+    private static boolean sumsAmounts(Method m) {
+        String jpql = m.getAnnotation(Query.class).value();
+        return jpql.contains("SUM(bt.totalAmount)") || jpql.contains("SUM(bt.approvedAmount)");
+    }
+
+    /**
+     * Calls the method on the repository proxy with these filters and a window around T0. Arguments go by position:
+     * the dates (if any), the institution, the payer FSP, the batch ID, then the page. Returns the row count of a list,
+     * or the value of a count or sum.
+     */
+    private static long run(Method method, String institution, String payerFsp) throws Exception {
         EntityManager em = factory.createEntityManager();
         try {
-            Query query = em.createQuery(jpql);
-            for (Parameter p : method.getParameters()) {
-                switch (p.getName()) {
-                    case "registeringInstitutionId", "registeringInstituteId" -> query.setParameter(p.getName(), institution);
-                    case "payerFsp" -> query.setParameter(p.getName(), payerFsp);
-                    case "batchId" -> query.setParameter(p.getName(), "%");
-                    case "dateFrom" -> query.setParameter(p.getName(), new Date(T0.getTime() - 1000));
-                    case "dateTo" -> query.setParameter(p.getName(), new Date(T0.getTime() + 1000));
-                    default -> { } // the Pageable
-                }
+            BatchRepository repository = new JpaRepositoryFactory(em).getRepository(BatchRepository.class);
+            Date from = new Date(T0.getTime() - 1000);
+            Date to = new Date(T0.getTime() + 1000);
+            List<Object> args = new ArrayList<>();
+            long dates = Arrays.stream(method.getParameterTypes()).filter(Date.class::equals).count();
+            if (dates == 2) {
+                args.addAll(List.of(from, to));
+            } else if (dates == 1) {
+                args.add(method.getName().endsWith("DateTo") ? to : from);
             }
-            List<?> rows = query.getResultList();
-            if (jpql.startsWith("SELECT bt ")) {
+            args.addAll(List.of(institution, payerFsp, BatchRepository.ANY));
+            if (method.getParameterCount() > args.size()) {
+                args.add(PageRequest.of(0, 100));
+            }
+            Object result = method.invoke(repository, args.toArray());
+            if (result instanceof List<?> rows) {
                 return rows.size();
             }
-            Object value = rows.get(0);
-            return value == null ? 0 : ((Number) value).longValue();
+            return ((Optional<?>) result).map(v -> ((Number) v).longValue()).orElse(0L);
         } finally {
             em.close();
         }
     }
 
     @Test
-    void theParametersAreNamedInTheBytecode() {
-        // the switch above matches on parameter names, as Spring Data's binding does
-        assertTrue(filterQueries().stream().flatMap(m -> java.util.Arrays.stream(m.getParameters()))
-                .anyMatch(p -> p.getName().equals("payerFsp")), "compile with -parameters");
-    }
-
-    @Test
-    void theDefaultFiltersCountEveryParentBatch_withANullInstitutionOrFsp() {
+    void theDefaultFiltersCountEveryParentBatch_withANullInstitutionOrFsp() throws Exception {
         List<Method> queries = filterQueries();
         assertEquals(24, queries.size(), "every list, count and sum query");
         for (Method m : queries) {
-            String jpql = m.getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
-            long expected = jpql.contains("SUM(bt.totalAmount)") || jpql.contains("SUM(bt.approvedAmount)") ? 30 : 3;
-            assertEquals(expected, run(m, "%", "%"), m.getName());
+            assertEquals(sumsAmounts(m) ? 30 : 3, run(m, BatchRepository.ANY, BatchRepository.ANY), m.getName());
         }
     }
 
     @Test
-    void aRealFilterStillFilters() {
+    void aRealFilterStillFilters() throws Exception {
         for (Method m : filterQueries()) {
-            String jpql = m.getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
-            long one = jpql.contains("SUM(bt.totalAmount)") || jpql.contains("SUM(bt.approvedAmount)") ? 10 : 1;
-            assertEquals(one, run(m, "GOV-%", "%"), m.getName() + " by institution");
-            assertEquals(2 * one, run(m, "%", "greenbank"), m.getName() + " by payer FSP");
+            long one = sumsAmounts(m) ? 10 : 1;
+            assertEquals(one, run(m, "GOV-%", BatchRepository.ANY), m.getName() + " by institution");
+            assertEquals(2 * one, run(m, BatchRepository.ANY, "greenbank"), m.getName() + " by payer FSP");
         }
     }
 }

@@ -10,11 +10,15 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The batch list's filters default to {@code "%"} (see {@code BatchApi}). {@code NULL LIKE '%'} is not true, so a
- * filter left at {@code "%"} matches every row, NULL or not, instead of comparing (PHEE-503: non-GovStack
- * batches have no registering institution and were left out of the list and the totals).
+ * The batch list's filters default to {@link #ANY} (see {@code BatchApi}). {@code NULL LIKE '%'} is not true, so a
+ * filter left at {@link #ANY} matches every row, NULL or not, instead of comparing (PHEE-503: non-GovStack
+ * batches have no registering institution and were left out of the list and the totals). The queries spell it as the
+ * literal {@code '%'}; a caller passing null or anything else gets a real comparison.
  */
 public interface BatchRepository extends JpaRepository<Batch, Long>, JpaSpecificationExecutor<Batch> {
+
+    /** "No filter" for the registering institution, payer FSP and batch ID: the queries' {@code '%'}. */
+    String ANY = "%";
 
     Batch findByWorkflowInstanceKey(Long workflowInstanceKey);
 
