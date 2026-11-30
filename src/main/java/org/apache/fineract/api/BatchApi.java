@@ -530,9 +530,58 @@ public class BatchApi {
                 totalAmount = totalAmount.add(BigDecimal.valueOf(bt.getTotalAmount()));
             }
         }
+        if (parentBatch != null) {
+            // transfers filed under the parent itself, not a sub-batch: the payees the account lookup left out
+            // (PHEE-542), so they count as failed in the batch's figures
+            OwnTransfers own = OwnTransfers.of(transferRepository.findAllByBatchId(parentBatch.getBatchId()));
+            subBatchFailed += own.failed();
+            subBatchCompleted += own.completed();
+            subBatchOngoing += own.ongoing();
+            subBatchTotal += own.total();
+            failedAmount = failedAmount.add(own.failedAmount());
+            completedAmount = completedAmount.add(own.completedAmount());
+            ongoingAmount = ongoingAmount.add(own.ongoingAmount());
+            totalAmount = totalAmount.add(own.totalAmount());
+        }
         saveBatch(parentBatch,subBatchCompleted,subBatchOngoing,subBatchFailed,subBatchTotal,
                 totalAmount.longValue(),completedAmount.longValue(),ongoingAmount.longValue(),failedAmount.longValue());
         return  parentBatch;
+    }
+
+    /** Counts and amounts of transfers by status: FAILED, COMPLETED, and the rest as ongoing (PHEE-542). */
+    record OwnTransfers(long completed, long failed, long ongoing, BigDecimal completedAmount, BigDecimal failedAmount,
+            BigDecimal ongoingAmount) {
+
+        long total() {
+            return completed + failed + ongoing;
+        }
+
+        BigDecimal totalAmount() {
+            return completedAmount.add(failedAmount).add(ongoingAmount);
+        }
+
+        static OwnTransfers of(List<Transfer> transfers) {
+            long completed = 0;
+            long failed = 0;
+            long ongoing = 0;
+            BigDecimal completedAmount = BigDecimal.ZERO;
+            BigDecimal failedAmount = BigDecimal.ZERO;
+            BigDecimal ongoingAmount = BigDecimal.ZERO;
+            for (Transfer transfer : transfers == null ? List.<Transfer>of() : transfers) {
+                BigDecimal amount = transfer.getAmount() == null ? BigDecimal.ZERO : transfer.getAmount();
+                if (transfer.getStatus() == TransferStatus.FAILED) {
+                    failed++;
+                    failedAmount = failedAmount.add(amount);
+                } else if (transfer.getStatus() == TransferStatus.COMPLETED) {
+                    completed++;
+                    completedAmount = completedAmount.add(amount);
+                } else {
+                    ongoing++;
+                    ongoingAmount = ongoingAmount.add(amount);
+                }
+            }
+            return new OwnTransfers(completed, failed, ongoing, completedAmount, failedAmount, ongoingAmount);
+        }
     }
     /**
      * A batch with sub-batches (Mojaloop) has its transfers under the sub-batch IDs, and the download link reads the
