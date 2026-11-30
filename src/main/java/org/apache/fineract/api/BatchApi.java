@@ -332,6 +332,11 @@ public class BatchApi {
         return amount == null ? "null" : amount.stripTrailingZeros().toPlainString();
     }
 
+    /** An amount at the scale of the decimal(19,4) columns (PHEE-530). */
+    static BigDecimal stored(BigDecimal amount) {
+        return amount == null ? null : amount.setScale(4, RoundingMode.HALF_EVEN);
+    }
+
     private static BigDecimal orZero(BigDecimal amount) {
         return amount == null ? BigDecimal.ZERO : amount;
     }
@@ -343,10 +348,11 @@ public class BatchApi {
         batch.setFailed(failed);
         batch.setOngoing(ongoing);
         batch.setTotalTransactions(totalTransfers);
-        batch.setTotalAmount(totalAmount);
-        batch.setCompletedAmount(totalCompletedAmount);
-        batch.setOngoingAmount(totalOngoingAmount);
-        batch.setFailedAmount(totalFailedAmount);
+        // the scale the columns store, so a batch reads the same whether its figures were just worked out or read back
+        batch.setTotalAmount(stored(totalAmount));
+        batch.setCompletedAmount(stored(totalCompletedAmount));
+        batch.setOngoingAmount(stored(totalOngoingAmount));
+        batch.setFailedAmount(stored(totalFailedAmount));
         // This runs on every read of a batch, so "now" is only a completed time once no transfer is
         // still ongoing, and an earlier one is kept. A batch row the importer owns gets its flow's
         // real end time from the importer when the flow completes.

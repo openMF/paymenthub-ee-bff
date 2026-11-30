@@ -27,7 +27,6 @@ public class BatchServiceImpl implements BatchService{
     private BatchRepository batchRepository;
     @Autowired
     private TransferRepository transferRepository;
-    private static Set<String> payeeFspSet;
 
 
     @Override
@@ -90,7 +89,6 @@ public class BatchServiceImpl implements BatchService{
             if (StringUtils.isEmpty(batch.getSubBatchId())) {
                 updatePaymentDetailBatchInfo(batch, response);
             } else {
-                payeeFspSet = new HashSet<>();
                 int pageNumber = (offset / limit);
                 Page<Transfer> transferList =  transferRepository.findAllByBatchId(batch.getSubBatchId(), PageRequest.of(pageNumber, limit));
 
@@ -98,7 +96,7 @@ public class BatchServiceImpl implements BatchService{
                 List<Instruction>  instructionList = generateInstructionList(transferList.getContent(),orderBy,sortBy);
                 allInstructions.addAll(instructionList);
 
-                SubBatchSummary subBatch = updateSubBatchPaymentDetail(batch, response);
+                SubBatchSummary subBatch = updateSubBatchPaymentDetail(batch, response, payeeFsps(transferList.getContent()));
                 Long subBatchCount = transferRepository.countAllByBatchId(batch.getSubBatchId());
                 totalInstruction += subBatchCount;
                 subBatchSummaryList.add(subBatch);
@@ -140,10 +138,6 @@ public class BatchServiceImpl implements BatchService{
             instruction.setStartedAt(transfer.getStartedAt() != null ? transfer.getStartedAt() : null);
             instruction.setCompletedAt(transfer.getCompletedAt() != null ? transfer.getCompletedAt() : null);
             instruction.setSubBatchId(transfer.getBatchId() != null ? transfer.getBatchId() : null);
-            if (transfer.getPayeeDfspId() != null) {
-                payeeFspSet.add(transfer.getPayeeDfspId());
-            }
-
             instructionList.add(instruction);
         }
         Comparator<Instruction> comparator = null;
@@ -238,7 +232,21 @@ public class BatchServiceImpl implements BatchService{
         response.setFailedAmount(orZero(batch.getFailedAmount()));
         response.setPendingAmount(orZero(batch.getOngoingAmount()));
     }
-    private SubBatchSummary updateSubBatchPaymentDetail(Batch batch, PaymentBatchDetail response){
+    /**
+     * The payee DFSPs of a sub-batch's transfers. They were collected into a static field shared by every request
+     * (PHEE-530), so concurrent requests could report each other's, and the single-batch path hit a null set.
+     */
+    static Set<String> payeeFsps(List<Transfer> transfers) {
+        Set<String> payeeFsps = new HashSet<>();
+        for (Transfer transfer : transfers) {
+            if (transfer.getPayeeDfspId() != null) {
+                payeeFsps.add(transfer.getPayeeDfspId());
+            }
+        }
+        return payeeFsps;
+    }
+
+    private SubBatchSummary updateSubBatchPaymentDetail(Batch batch, PaymentBatchDetail response, Set<String> payeeFsps){
         SubBatchSummary subBatch = new SubBatchSummary();
         subBatch.setSubBatchId(batch.getSubBatchId());
         subBatch.setPayerFsp(batch.getPayerFsp());
@@ -249,7 +257,7 @@ public class BatchServiceImpl implements BatchService{
         subBatch.setTotalAmount(orZero(batch.getTotalAmount()));
         subBatch.setCurrency(batch.getCurrency());
         subBatch.setTotal(batch.getTotalTransactions()!=null ? batch.getTotalTransactions(): 0 );
-        subBatch.setPayeeFspSet(payeeFspSet);
+        subBatch.setPayeeFspSet(payeeFsps);
         return subBatch;
     }
 
