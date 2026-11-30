@@ -404,10 +404,11 @@ public class BatchApi {
     /**
      * Recomputes and saves the batch row's figures from its transfers.
      *
-     * @return true if this is a sub-batch with no transfers of its own, so it was counted from the parent batch's
-     *         transfers (closedloop stores them under the parent batchId)
+     * @param parentHoldsThePayments the batch's payment transfers are filed under the parent batch ID, not their
+     *            sub-batches' (closedloop before PHEE-489): a sub-batch is then counted from the parent's transfers
+     * @return true if this is a sub-batch that was counted from the parent batch's transfers
      */
-    private boolean evaluateBatchSummary(Batch batch) {
+    private boolean evaluateBatchSummary(Batch batch, boolean parentHoldsThePayments) {
         // taken before the result file is set, so a newly written file is saved even when no count changed
         String before = figures(batch);
         boolean countedFromParent = false;
@@ -423,9 +424,8 @@ public class BatchApi {
         List<Transfer> transfers = null;
         if(batch.getSubBatchId()!=null){
             transfers = transferRepository.findAllByBatchId(batch.getSubBatchId());
-            if (transfers.isEmpty()) {
-                // Closedloop path: transfers are stored under the parent batchId, not the sub-batch ID.
-                // Fall back to parent batchId so sub-batch totals are correctly counted.
+            if (transfers.isEmpty() && parentHoldsThePayments) {
+                // closedloop before PHEE-489: the transfers are under the parent batchId, not the sub-batch ID
                 transfers = transferRepository.findAllByBatchId(batch.getBatchId());
                 countedFromParent = true;
             }
@@ -600,7 +600,8 @@ public class BatchApi {
         if (!finished || (!noFile && countsBefore.equals(countsOf(parent)))) {
             return;
         }
-        List<Transfer> transfers = new ArrayList<>();
+        // the parent's own rows too: the payees the account lookup left out, which the figures count (PHEE-542)
+        List<Transfer> transfers = new ArrayList<>(transferRepository.findAllByBatchId(parent.getBatchId()));
         for (Batch subBatch : batches) {
             if (subBatch.getSubBatchId() != null && !subBatch.getSubBatchId().isEmpty()) {
                 transfers.addAll(transferRepository.findAllByBatchId(subBatch.getSubBatchId()));
@@ -611,6 +612,28 @@ public class BatchApi {
             parent.setResult_file(file);
             batchRepository.save(parent);
         }
+    }
+
+    /**
+     * Whether a split batch's payment transfers are filed under the parent batch ID (closedloop before PHEE-489)
+     * rather than under their sub-batches. Only then is a sub-batch with no transfers counted from the parent's. The
+     * parent also holds transfers of its own that are not payments: the payees the account lookup left out and the
+     * rows dedup failed (PHEE-542), filed under the batch's own workflow. Counting a sub-batch from those read
+     * a running Mojaloop batch as "1 of 1, Failed", and stamped it completed.
+     */
+    private boolean parentHoldsThePayments(Batch parent, List<Batch> batches) {
+        if (parent == null) {
+            return false;
+        }
+        for (Batch subBatch : batches) {
+            if (subBatch.getSubBatchId() != null && !subBatch.getSubBatchId().isEmpty()
+                    && !transferRepository.findAllByBatchId(subBatch.getSubBatchId()).isEmpty()) {
+                return false;
+            }
+        }
+        Long batchWorkflow = parent.getWorkflowInstanceKey();
+        return transferRepository.findAllByBatchId(parent.getBatchId()).stream()
+                .anyMatch(t -> batchWorkflow == null || !batchWorkflow.equals(t.getWorkflowInstanceKey()));
     }
 
     private BatchDTO generateDetails(Batch batch){
@@ -628,15 +651,19 @@ public class BatchApi {
             }
             if (subBatch.getSubBatchId() == null || subBatch.getSubBatchId().isEmpty()) {
                 parentBatch = subBatch;
-            } else {
-                subBatchCountedFromParent |= evaluateBatchSummary(subBatch);
+            }
+        }
+        boolean parentHoldsThePayments = batches.size() > 1 && parentHoldsThePayments(parentBatch, batches);
+        for (Batch subBatch : batches) {
+            if (subBatch.getSubBatchId() != null && !subBatch.getSubBatchId().isEmpty()) {
+                subBatchCountedFromParent |= evaluateBatchSummary(subBatch, parentHoldsThePayments);
             }
         }
         // The parent is evaluated from its own transfers only when it has some: alone, or when a sub-batch was counted
         // from it (closedloop). A Mojaloop parent has none; evaluating it saved "COMPLETED, 0 of 0" before its
         // summed totals were saved, two writes per read (PHEE-504).
         if (parentBatch != null && (batches.size() == 1 || subBatchCountedFromParent)) {
-            evaluateBatchSummary(parentBatch);
+            evaluateBatchSummary(parentBatch, false);
         }
         Batch parentBatchSummary = null;
         if(batches.size()==1){
