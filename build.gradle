@@ -19,7 +19,7 @@ java {
 bootJar {
     mainClass = 'org.apache.fineract.ServerApplication'
     enabled = true
-    archiveClassifier = '' // so bootJar replaces the default jar
+    archiveFileName = 'app.jar'
 }
 
 springBoot {
@@ -86,6 +86,8 @@ dependencies {
     // only the engine: spring-boot-starter-test would pull mockito, assertj, hamcrest
     // and jsonpath for two tests over pure functions.
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    // An in-memory database for the repository query tests (BatchRepositoryFilterTest).
+    testRuntimeOnly 'com.h2database:h2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     implementation 'net.sf.supercsv:super-csv:2.4.0'
     implementation 'com.amazonaws:aws-java-sdk:1.11.486'
