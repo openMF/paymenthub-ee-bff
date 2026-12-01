@@ -9,7 +9,16 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * The batch list's filters default to {@link #ANY} (see {@code BatchApi}). {@code NULL LIKE '%'} is not true, so a
+ * filter left at {@link #ANY} matches every row, NULL or not, instead of comparing (PHEE-503: non-GovStack
+ * batches have no registering institution and were left out of the list and the totals). The queries spell it as the
+ * literal {@code '%'}; a caller passing null or anything else gets a real comparison.
+ */
 public interface BatchRepository extends JpaRepository<Batch, Long>, JpaSpecificationExecutor<Batch> {
+
+    /** "No filter" for the registering institution, payer FSP and batch ID: the queries' {@code '%'}. */
+    String ANY = "%";
 
     Batch findByWorkflowInstanceKey(Long workflowInstanceKey);
 
@@ -27,138 +36,138 @@ public interface BatchRepository extends JpaRepository<Batch, Long>, JpaSpecific
     Batch findBySubBatchId(String subBatchId);
 
     @Query("SELECT bt FROM Batch bt " +
-            "WHERE bt.registeringInstitutionId LIKE :registeringInstituteId AND bt.payerFsp LIKE :payerFsp AND " +
+            "WHERE (:registeringInstituteId = '%' OR bt.registeringInstitutionId LIKE :registeringInstituteId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     List<Batch> findAllBatch(String registeringInstituteId, String payerFsp, String batchId, Pageable pageable);
 
     @Query(value = "SELECT bt FROM Batch bt WHERE bt.startedAt >= :dateFrom AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     List<Batch> findAllFilterDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId, Pageable pageable);
 
     @Query(value = "SELECT bt FROM Batch bt WHERE bt.startedAt <= :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     List<Batch> findAllFilterDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId, Pageable pageable);
 
     @Query(value = "SELECT bt FROM Batch bt WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     List<Batch> findAllFilterDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId, Pageable pageable);
 
 
     @Query(value = "SELECT COUNT(bt) FROM Batch bt " +
-            "WHERE (bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalBatches(String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT COUNT(bt) FROM Batch bt " +
             "WHERE bt.startedAt >= :dateFrom AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalBatchesDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT COUNT(bt) FROM Batch bt " +
             "WHERE bt.startedAt <= :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalBatchesDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT COUNT(bt) FROM Batch bt " +
             "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalBatchesDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalTransactions) FROM Batch bt " +
-            "WHERE (bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalTransactions(String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalTransactions) FROM Batch bt " +
             "WHERE bt.startedAt >= :dateFrom AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalTransactionsDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalTransactions) FROM Batch bt " +
             "WHERE bt.startedAt <= :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalTransactionsDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalTransactions) FROM Batch bt " +
             "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalTransactionsDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
-            "WHERE (bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalAmount(String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
             "WHERE bt.startedAt >= :dateFrom AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalAmountDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
             "WHERE bt.startedAt <= :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalAmountDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.totalAmount) FROM Batch bt " +
             "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalAmountDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
-            "WHERE (bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedAmount(String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
             "WHERE bt.startedAt >= :dateFrom AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedAmountDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
             "WHERE bt.startedAt <= :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedAmountDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedAmount) FROM Batch bt " +
             "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedAmountDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedCount) FROM Batch bt " +
-            "WHERE (bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "WHERE (:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedCount(String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedCount) FROM Batch bt " +
             "WHERE bt.startedAt >= :dateFrom AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedCountDateFrom(Date dateFrom, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedCount) FROM Batch bt " +
             "WHERE bt.startedAt <= :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedCountDateTo(Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 
     @Query(value = "SELECT SUM(bt.approvedCount) FROM Batch bt " +
             "WHERE bt.startedAt BETWEEN :dateFrom AND :dateTo AND " +
-            "(bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (bt.payerFsp LIKE :payerFsp) AND " +
+            "(:registeringInstitutionId = '%' OR bt.registeringInstitutionId LIKE :registeringInstitutionId) AND (:payerFsp = '%' OR bt.payerFsp LIKE :payerFsp) AND " +
             "bt.batchId LIKE :batchId AND bt.subBatchId IS NULL")
     Optional<Long> getTotalApprovedCountDateBetween(Date dateFrom, Date dateTo, String registeringInstitutionId, String payerFsp, String batchId);
 }
