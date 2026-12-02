@@ -85,6 +85,8 @@ dependencies {
     // JUnit 5, MockMvc, the servlet mocks, Mockito and AssertJ (versions from the BOM): the API
     // tests need a real Spring MVC stack and mocked repositories (PHEE-513)
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // An in-memory database for the repository query tests (BatchRepositoryFilterTest).
+    testRuntimeOnly 'com.h2database:h2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     implementation 'net.sf.supercsv:super-csv:2.4.0'
     implementation 'com.amazonaws:aws-java-sdk:1.11.486'
