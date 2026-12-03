@@ -48,8 +48,10 @@ public class WebSecurityConfiguration {
                 "/v3/api-docs/**",
                 "/swagger-resources/**",
                 "/swagger-ui/**",
-                "/swagger-config/**",
-                "/api/v1/errorcode/**");
+                "/swagger-config/**");
+        // /api/v1/errorcode/** was in this list, which took it out of the security chain: its POST, PUT and DELETE
+        // wrote to the tenant's error-code table without a token, even with rest.authorization.enabled
+        // (PHEE-513). It is under /api/v1/** like every other API now.
     }
 
     @Bean

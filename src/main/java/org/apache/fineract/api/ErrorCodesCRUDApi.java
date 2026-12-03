@@ -5,6 +5,7 @@ import org.apache.fineract.operations.ErrorCodeRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/errorcode")
@@ -41,8 +43,8 @@ public class ErrorCodesCRUDApi {
     }
 
     @GetMapping("/{id}")
-    public ErrorCode getSpecificErrorCode(@PathVariable Long id) {
-        return errorCodesRepository.findById(id).get();
+    public ResponseEntity<ErrorCode> getSpecificErrorCode(@PathVariable Long id) {
+        return ResponseEntity.of(errorCodesRepository.findById(id));
     }
 
     @GetMapping("/filter")
@@ -61,16 +63,19 @@ public class ErrorCodesCRUDApi {
     }
 
     @PutMapping("/{id}")
-    public ErrorCode updateErrorCode(@PathVariable Long id, @RequestBody ErrorCode errorCode) {
+    public ResponseEntity<ErrorCode> updateErrorCode(@PathVariable Long id, @RequestBody ErrorCode errorCode) {
+        // an update of an unknown id used to create it
+        if (!errorCodesRepository.existsById(id)) {
+            return ResponseEntity.notFound().build();
+        }
         errorCode.setId(id);
-        ErrorCode response = errorCodesRepository.save(errorCode);
-        return response;
+        return ResponseEntity.ok(errorCodesRepository.save(errorCode));
     }
 
     @DeleteMapping("/{id}")
-    public ErrorCode deleteErrorCode(@PathVariable Long id) {
-        ErrorCode errorCode = getSpecificErrorCode(id);
-        errorCodesRepository.deleteById(id);
-        return errorCode;
+    public ResponseEntity<ErrorCode> deleteErrorCode(@PathVariable Long id) {
+        Optional<ErrorCode> errorCode = errorCodesRepository.findById(id);
+        errorCode.ifPresent(found -> errorCodesRepository.deleteById(id));
+        return ResponseEntity.of(errorCode);
     }
 }
