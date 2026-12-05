@@ -127,10 +127,10 @@ public class BatchApi {
                                            @RequestParam(value = "dateFrom", required = false) String startFrom,
                                            @RequestParam(value = "dateTo", required = false) String startTo,
                                            @RequestParam(value = "registeringInstitutionId", required = false,
-                                                   defaultValue = "%") String registeringInstituteId,
-                                           @RequestParam(value = "payerFsp", required = false, defaultValue = "%")
+                                                   defaultValue = BatchRepository.ANY) String registeringInstituteId,
+                                           @RequestParam(value = "payerFsp", required = false, defaultValue = BatchRepository.ANY)
                                                String payerFsp,
-                                           @RequestParam(value = "batchId", required = false, defaultValue = "%")
+                                           @RequestParam(value = "batchId", required = false, defaultValue = BatchRepository.ANY)
                                                String batchId,
                                            HttpServletResponse httpServletResponse) {
         log.info("Registering Id: {}, PayerFsp: {}, batchId: {}", registeringInstituteId, payerFsp, batchId);

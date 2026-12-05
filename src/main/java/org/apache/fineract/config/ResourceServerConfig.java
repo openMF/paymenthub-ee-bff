@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -158,6 +159,11 @@ public class ResourceServerConfig {
                 // token_key was permitAll in the old AuthorizationServerConfig; check_token was
                 // isAuthenticated(), which the anyRequest().fullyAuthenticated() below covers
                 auth.requestMatchers("/oauth/token", "/oauth/token_key").permitAll();
+                // The error-code table is reference data, and connector-mpesa reads it
+                // (GET /api/v1/errorcode/filter) without a token. Reads stay open; writes need
+                // a token like the rest of /api/v1 (PHEE-513: the whole path used to be
+                // outside the security chain, so writes needed none).
+                auth.requestMatchers(HttpMethod.GET, "/api/v1/errorcode/**").permitAll();
                 List<EndpointSetting> settings = authProperties.getSettings();
                 if (settings.isEmpty()) {
                     throw new RuntimeException("Configuration property rest.authorization.settings can not be empty!");
