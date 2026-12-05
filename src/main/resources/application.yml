@@ -52,6 +52,12 @@ spring:
 server:
   port: 5000
 
+# POST /api/v1/util/x-signature signs a batch file with a private key sent in a request header. That's a test tool
+# for Gazelle's batch scripts, not a production API, so it's off unless a deployment turns it on (PHEE-513).
+utility:
+  x-signature:
+    enabled: false
+
 rest:
   authorization:
     enabled: false

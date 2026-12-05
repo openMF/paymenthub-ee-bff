@@ -94,8 +94,9 @@ public class BatchDbServiceImpl implements BatchDbService {
                     totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
                     totalApprovedAmount.orElse(0L), 10, batches);
         } catch (Exception e) {
-            log.warn("failed to parse dates {} / {}", startFrom, startTo);
-            return null;
+            // the dates are checked before this runs (BatchApi, QueryParams); a failure here is a database or async
+            // failure, which answered 200 with an empty body (PHEE-504)
+            throw new IllegalStateException("Could not list batches", e);
         }
     }
 
@@ -201,8 +202,9 @@ public class BatchDbServiceImpl implements BatchDbService {
                     totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
                     totalApprovedAmount.orElse(0L), 10, batches);
         } catch (Exception e) {
-            log.warn("failed to parse startTo date {}", startTo);
-            return null;
+            // the dates are checked before this runs (BatchApi, QueryParams); a failure here is a database or async
+            // failure, which answered 200 with an empty body (PHEE-504)
+            throw new IllegalStateException("Could not list batches", e);
         }
     }
 
@@ -263,8 +265,9 @@ public class BatchDbServiceImpl implements BatchDbService {
                     totalAmount.orElse(0L), totalApprovedCount.orElse(0L),
                     totalApprovedAmount.orElse(0L), 10, batches);
         } catch (Exception e) {
-            log.warn("failed to parse startFrom date {}", startFrom);
-            return null;
+            // the dates are checked before this runs (BatchApi, QueryParams); a failure here is a database or async
+            // failure, which answered 200 with an empty body (PHEE-504)
+            throw new IllegalStateException("Could not list batches", e);
         }
     }
 
