@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
@@ -160,12 +161,21 @@ public class BeneficiariesApi {
     }
 
     /**
-     * account-mapper answers an unknown payee with 200 and empty modality fields, so a record counts as found only
-     * with at least one of them set.
+     * An unknown payee is a 404 with no body from an account-mapper with PHEE-506. A 404 with a body (Spring's
+     * error page: a wrong account-mapper URL) is passed on, not read as "not registered". Older account-mappers answer
+     * 200 with empty modality fields, so a 200 counts as found only with at least one of them set.
      */
     private Optional<String> find(String tenantId, String payeeIdentity) {
-        String body = restTemplate.exchange(accountMapperUrl + "/beneficiaries/{payeeIdentity}", HttpMethod.GET,
-                new HttpEntity<>(headers(tenantId)), String.class, payeeIdentity).getBody();
+        String body;
+        try {
+            body = restTemplate.exchange(accountMapperUrl + "/beneficiaries/{payeeIdentity}", HttpMethod.GET,
+                    new HttpEntity<>(headers(tenantId)), String.class, payeeIdentity).getBody();
+        } catch (HttpClientErrorException.NotFound e) {
+            if (e.getResponseBodyAsByteArray().length > 0) {
+                throw e;
+            }
+            return Optional.empty();
+        }
         Map<String, Object> record = parse(body);
         return MODALITY_FIELDS.stream().anyMatch(field -> record.get(field) != null) ? Optional.of(body) : Optional.empty();
     }
