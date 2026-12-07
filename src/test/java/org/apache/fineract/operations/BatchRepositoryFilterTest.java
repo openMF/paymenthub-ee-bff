@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.lang.reflect.Method;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
@@ -59,8 +60,8 @@ class BatchRepositoryFilterTest {
         b.setPayerFsp(payerFsp);
         b.setStartedAt(T0);
         b.setTotalTransactions(1L);
-        b.setTotalAmount(10L);
-        b.setApprovedAmount(10L);
+        b.setTotalAmount(BigDecimal.TEN);
+        b.setApprovedAmount(BigDecimal.TEN);
         b.setApprovedCount(1L);
         return b;
     }
@@ -80,7 +81,15 @@ class BatchRepositoryFilterTest {
     /** A sum of amounts, where each batch holds 10, rather than a count. */
     private static boolean sumsAmounts(Method m) {
         String jpql = m.getAnnotation(Query.class).value();
-        return jpql.contains("SUM(bt.totalAmount)") || jpql.contains("SUM(bt.approvedAmount)");
+        return !currencyTotals(m) && (jpql.contains("SUM(bt.totalAmount)") || jpql.contains("SUM(bt.approvedAmount)"));
+    }
+
+    /**
+     * A per-currency total (PHEE-529): one row per currency, so its batch count and sums are checked through
+     * {@link #run}, which adds the rows' batch counts up.
+     */
+    private static boolean currencyTotals(Method m) {
+        return m.getName().startsWith("getCurrencyTotals");
     }
 
     /**
@@ -107,6 +116,16 @@ class BatchRepositoryFilterTest {
             }
             Object result = method.invoke(repository, args.toArray());
             if (result instanceof List<?> rows) {
+                if (currencyTotals(method)) {
+                    // the batches counted, and their amounts must agree: every test batch holds 10, approved 10
+                    long batches = rows.stream().mapToLong(r -> ((CurrencyTotal) r).batches()).sum();
+                    BigDecimal total = rows.stream().map(r -> ((CurrencyTotal) r).totalAmount()).reduce(BigDecimal.ZERO, BigDecimal::add);
+                    BigDecimal approved = rows.stream().map(r -> ((CurrencyTotal) r).totalApprovedAmount()).reduce(BigDecimal.ZERO,
+                            BigDecimal::add);
+                    assertEquals(0, BigDecimal.TEN.multiply(BigDecimal.valueOf(batches)).compareTo(total), method.getName() + " total");
+                    assertEquals(0, total.compareTo(approved), method.getName() + " approved");
+                    return batches;
+                }
                 return rows.size();
             }
             return ((Optional<?>) result).map(v -> ((Number) v).longValue()).orElse(0L);
@@ -118,7 +137,8 @@ class BatchRepositoryFilterTest {
     @Test
     void theDefaultFiltersCountEveryParentBatch_withANullInstitutionOrFsp() throws Exception {
         List<Method> queries = filterQueries();
-        assertEquals(24, queries.size(), "every list, count and sum query");
+        // PHEE-530: the eight amount sums became four per-currency totals
+        assertEquals(20, queries.size(), "every list, count, sum and per-currency query");
         for (Method m : queries) {
             assertEquals(sumsAmounts(m) ? 30 : 3, run(m, BatchRepository.ANY, BatchRepository.ANY), m.getName());
         }
