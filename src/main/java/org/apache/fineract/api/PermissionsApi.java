@@ -22,7 +22,9 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.apache.fineract.organisation.permission.Permission;
 import org.apache.fineract.organisation.permission.PermissionRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,7 +53,7 @@ public class PermissionsApi {
 
     @GetMapping(path = "/permission/{permissionId}", produces = MediaType.APPLICATION_JSON_VALUE)
     public Permission retrieveOne(@PathVariable("permissionId") Long permissionId, HttpServletResponse response) {
-        Permission permission = permissionRepository.findById(permissionId).get();
+        Permission permission = permissionRepository.findById(permissionId).orElse(null);
         if(permission != null) {
             return permission;
         } else {
@@ -61,23 +63,50 @@ public class PermissionsApi {
     }
 
     @PostMapping(path = "/permission", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public void create(@RequestBody Permission permission, HttpServletResponse response) {
-        Permission existing = permissionRepository.findOneByCode(permission.getCode());
-        if (existing == null) {
-            permission.setId(null);
-            permissionRepository.saveAndFlush(permission);
-        } else {
-            response.setStatus(HttpServletResponse.SC_CONFLICT);
+    public ResponseEntity<String> create(@RequestBody PermissionRequest request) {
+        if (request.code() == null || request.code().isBlank()) {
+            // m_permission.code is NOT NULL: a missing code was a 500
+            return ResponseEntity.badRequest().body("Missing: code");
         }
+        if (permissionRepository.findOneByCode(request.code()) != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+        Permission permission = new Permission();
+        permission.setCode(request.code());
+        permission.setGrouping(request.grouping());
+        permission.setEntityName(request.entityName());
+        permission.setActionName(request.actionName());
+        permission.setCanMakerChecker(Boolean.TRUE.equals(request.canMakerChecker()));
+        permissionRepository.saveAndFlush(permission);
+        return ResponseEntity.ok().build();
     }
 
     @PutMapping(path = "/permission/{permissionId}", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public void update(@PathVariable("permissionId") Long permissionId, @RequestBody Permission permission, HttpServletResponse response) {
-        Permission existing = permissionRepository.findById(permissionId).get();
+    public void update(@PathVariable("permissionId") Long permissionId, @RequestBody PermissionRequest request,
+            HttpServletResponse response) {
+        Permission existing = permissionRepository.findById(permissionId).orElse(null);
         if (existing != null) {
-            permission.setId(permissionId);
-            permission.setRoles(existing.getRoles());
-            permissionRepository.saveAndFlush(permission);
+            if (request.grouping() != null) {
+                existing.setGrouping(request.grouping());
+            }
+            if (request.code() != null && !request.code().equals(existing.getCode())) {
+                if (request.code().isBlank() || permissionRepository.findOneByCode(request.code()) != null) {
+                    // blank, or another permission's code (a 500 from the unique key before)
+                    response.setStatus(request.code().isBlank() ? HttpServletResponse.SC_BAD_REQUEST : HttpServletResponse.SC_CONFLICT);
+                    return;
+                }
+                existing.setCode(request.code());
+            }
+            if (request.entityName() != null) {
+                existing.setEntityName(request.entityName());
+            }
+            if (request.actionName() != null) {
+                existing.setActionName(request.actionName());
+            }
+            if (request.canMakerChecker() != null) {
+                existing.setCanMakerChecker(request.canMakerChecker());
+            }
+            permissionRepository.saveAndFlush(existing);
         } else {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
         }
