@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Test;
 class BatchApiSubBatchTotalsTest {
 
     private static final String BATCH_ID = "B1";
+    private static final Long BATCH_WORKFLOW = 99L;
 
     @Test
     void closedloopBatchSplitIntoSubBatchesReportsEachTransferOnce() throws Exception {
@@ -58,6 +60,45 @@ class BatchApiSubBatchTotalsTest {
         assertEquals(3L, summary.getTotal());
         assertEquals(2L, summary.getSuccessful());
         assertEquals(1L, summary.getFailed());
+    }
+
+    /**
+     * PHEE-542 review: the parent holds only a payee the account lookup left out, S1 has its transfers and S2
+     * has none imported yet. S2 must not be counted from the parent, nor the batch read as "1 of 1, Failed".
+     */
+    @Test
+    void aRejectedPayeeUnderTheParentIsCountedOnceWhileASubBatchIsStillEmpty() throws Exception {
+        Batch parent = batch(null);
+        parent.setWorkflowInstanceKey(BATCH_WORKFLOW);
+        Transfer rejected = transfer(TransferStatus.FAILED, "5");
+        rejected.setWorkflowInstanceKey(BATCH_WORKFLOW);
+        Batch s2 = batch("S2");
+        Map<String, List<Transfer>> transfers = Map.of(BATCH_ID, List.of(rejected), "S1",
+                List.of(transfer(TransferStatus.COMPLETED, "10"), transfer(TransferStatus.IN_PROGRESS, "20")));
+
+        BatchDTO summary = summarise(List.of(parent, batch("S1"), s2), transfers);
+
+        assertEquals(3L, summary.getTotal());
+        assertEquals(1L, summary.getSuccessful());
+        assertEquals(1L, summary.getFailed());
+        assertEquals(1L, summary.getOngoing());
+        assertNull(parent.getCompletedAt(), "a transfer is still ongoing");
+        assertNull(s2.getCompletedAt(), "S2 has no transfers yet");
+    }
+
+    /** Before any sub-batch's transfers are imported, the rejected payee alone doesn't finish the batch. */
+    @Test
+    void aRejectedPayeeAloneDoesNotFinishABatchWhoseSubBatchesAreEmpty() throws Exception {
+        Batch parent = batch(null);
+        parent.setWorkflowInstanceKey(BATCH_WORKFLOW);
+        Transfer rejected = transfer(TransferStatus.FAILED, "5");
+        rejected.setWorkflowInstanceKey(BATCH_WORKFLOW);
+        Batch s1 = batch("S1");
+
+        summarise(List.of(parent, s1), Map.of(BATCH_ID, List.of(rejected)));
+
+        assertNull(s1.getCompletedAt(), "S1 wasn't counted from the parent's rejected payee");
+        assertTrue(s1.getTotalTransactions() == null || s1.getTotalTransactions() == 0, "S1 counted nothing");
     }
 
     /** PHEE-476: a batch whose own flow failed (for example "Merge Failed") is Failed, whatever its transfers say. */
