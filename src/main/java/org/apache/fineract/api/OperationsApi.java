@@ -14,19 +14,11 @@ import org.apache.fineract.operations.TransactionRequestRepository;
 import org.apache.fineract.operations.Transfer;
 import org.apache.fineract.operations.TransferDetail;
 import org.apache.fineract.operations.TransferRepository;
-import org.apache.fineract.operations.TransferStatus;
 import org.apache.fineract.operations.Variable;
 import org.apache.fineract.operations.VariableRepository;
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,7 +27,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.client.RestTemplate;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.HashMap;import java.util.List;
@@ -66,76 +57,34 @@ public class OperationsApi {
     private BatchRepository batchRepository;
 
     @Autowired
-    private RestTemplate restTemplate;
+    private RefundService refundService;
 
-    @Value("${channel-connector.url}")
-    private String channelConnectorUrl;
-
-    @Value("${channel-connector.transfer-path}")
-    private String channelConnectorTransferPath;
-
+    /**
+     * Refunds a completed incoming transfer, at most once: a repeated request for the same transfer answers 409. See
+     * {@link RefundService}.
+     */
     @PostMapping("/transfer/{transactionId}/refund")
     public String refundTransfer(@RequestHeader("Platform-TenantId") String tenantId,
                                  @PathVariable("transactionId") String transactionId,
-                                 @RequestBody String requestBody,
+                                 @RequestBody(required = false) String requestBody,
                                  HttpServletResponse response) {
-        Transfer existingIncomingTransfer = transferRepository.findFirstByTransactionIdAndDirection(transactionId, "INCOMING");
-        if (existingIncomingTransfer == null || !TransferStatus.COMPLETED.equals(existingIncomingTransfer.getStatus())) {
-            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-            JSONObject failResponse = new JSONObject();
-            failResponse.put("response", "Requested incoming transfer does not exist or not yet completed!");
-            return failResponse.toString();
-        }
-
-        HttpHeaders httpHeaders = new HttpHeaders();
-        httpHeaders.add("Platform-TenantId", tenantId);
-        httpHeaders.add("Content-Type", "application/json");
-        // httpHeaders.add("Authorization", "Bearer token"); TODO auth needed?
-
-        JSONObject channelRequest = new JSONObject();
-        JSONObject payer = new JSONObject();
-        JSONObject payerPartyIdInfo = new JSONObject();
-        payerPartyIdInfo.put("partyIdType", existingIncomingTransfer.getPayeePartyIdType());
-        payerPartyIdInfo.put("partyIdentifier", existingIncomingTransfer.getPayeePartyId());
-        payer.put("partyIdInfo", payerPartyIdInfo);
-        channelRequest.put("payer", payer);
-        JSONObject payee = new JSONObject();
-        JSONObject payeePartyIdInfo = new JSONObject();
-        payeePartyIdInfo.put("partyIdType", existingIncomingTransfer.getPayerPartyIdType());
-        payeePartyIdInfo.put("partyIdentifier", existingIncomingTransfer.getPayerPartyId());
-        payee.put("partyIdInfo", payeePartyIdInfo);
-        channelRequest.put("payee", payee);
-        JSONObject amount = new JSONObject();
-        amount.put("amount", existingIncomingTransfer.getAmount());
-        amount.put("currency", existingIncomingTransfer.getCurrency());
-        channelRequest.put("amount", amount);
-        try {
-            JSONObject body = new JSONObject(requestBody);
-            String comment = body.optString("comment", null);
-            if (comment != null) {
-                JSONObject extensionList = new JSONObject();
-                JSONArray extensions = new JSONArray();
-                addExtension(extensions, "comment", comment);
-                extensionList.put("extension", extensions);
-                channelRequest.put("extensionList", extensionList);
-            }
-        } catch (Exception e) {
-            logger.error("Could not parse refund request body {}, can not set comment on refund!", requestBody);
-        }
-
-        ResponseEntity<String> channelResponse = restTemplate.exchange(channelConnectorUrl + channelConnectorTransferPath,
-                HttpMethod.POST,
-                new HttpEntity<String>(channelRequest.toString(), httpHeaders),
-                String.class);
-        response.setStatus(channelResponse.getStatusCodeValue());
-        return channelResponse.getBody();
+        RefundService.Result result = refundService.refund(tenantId, transactionId, requestBody);
+        response.setStatus(result.status());
+        return result.body();
     }
 
-    private void addExtension(JSONArray extensionList, String key, String value) {
-        JSONObject extension = new JSONObject();
-        extension.put("key", key);
-        extension.put("value", value);
-        extensionList.put(extension);
+    /**
+     * Releases a refund left PENDING because its outcome was unknown, so it can be requested again. Use it only after
+     * checking that channel holds no transfer with client correlation ID {@code refund-<transactionId>}. A SENT refund
+     * answers 409.
+     */
+    @PostMapping("/transfer/{transactionId}/refund/release")
+    public String releaseRefund(@RequestHeader("Platform-TenantId") String tenantId,
+                                @PathVariable("transactionId") String transactionId,
+                                HttpServletResponse response) {
+        RefundService.Result result = refundService.release(transactionId);
+        response.setStatus(result.status());
+        return result.body();
     }
 
     @GetMapping("/transfer/{workflowInstanceKey}")

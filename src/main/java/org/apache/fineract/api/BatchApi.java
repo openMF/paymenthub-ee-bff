@@ -52,7 +52,7 @@ import static org.apache.fineract.core.service.OperatorUtils.strip;
 public class BatchApi {
 
     /** Note the importer writes on a batch whose flow failed (incident, or a "Failed" end event). */
-    static final String FAILED_BATCH_NOTE = "Failed Batch Request";
+    static final String FAILED_BATCH_NOTE = BatchFlow.FAILED_BATCH_NOTE;
     @Autowired
     private TransferRepository transferRepository;
 
@@ -127,10 +127,10 @@ public class BatchApi {
                                            @RequestParam(value = "dateFrom", required = false) String startFrom,
                                            @RequestParam(value = "dateTo", required = false) String startTo,
                                            @RequestParam(value = "registeringInstitutionId", required = false,
-                                                   defaultValue = "%") String registeringInstituteId,
-                                           @RequestParam(value = "payerFsp", required = false, defaultValue = "%")
+                                                   defaultValue = BatchRepository.ANY) String registeringInstituteId,
+                                           @RequestParam(value = "payerFsp", required = false, defaultValue = BatchRepository.ANY)
                                                String payerFsp,
-                                           @RequestParam(value = "batchId", required = false, defaultValue = "%")
+                                           @RequestParam(value = "batchId", required = false, defaultValue = BatchRepository.ANY)
                                                String batchId,
                                            HttpServletResponse httpServletResponse) {
         log.info("Registering Id: {}, PayerFsp: {}, batchId: {}", registeringInstituteId, payerFsp, batchId);
@@ -166,6 +166,11 @@ public class BatchApi {
                 batchPaginatedResponse = batchDbService.getBatchDateTo(to, registeringInstituteId, payerFsp, batchId, pager);
             } else {
                 batchPaginatedResponse = batchDbService.getBatch(registeringInstituteId, payerFsp, batchId, pager);
+            }
+            // the rows are the stored batches, whose status is written only when someone reads the batch: a batch whose
+            // flow failed shows FAILED (PHEE-512)
+            if (batchPaginatedResponse.getData() != null) {
+                batchPaginatedResponse.getData().stream().filter(BatchFlow::failed).forEach(batch -> batch.setStatus(BatchStatus.FAILED));
             }
             return batchPaginatedResponse;
         });
@@ -336,13 +341,26 @@ public class BatchApi {
         if (batch.getCompletedAt() == null && totalTransfers > 0 && ongoing == 0) {
             batch.setCompletedAt(new Date());
         }
-        if(completed.equals(totalTransfers)){
-            batch.setStatus(BatchStatus.COMPLETED);
-        } else if(ongoing > 0){
-            batch.setStatus(BatchStatus.IN_PROGRESS);
-        } else if(failed>0){
-            batch.setStatus(BatchStatus.FAILED);
+        batch.setStatus(statusOf(batch, completed, ongoing, failed, totalTransfers));
+    }
+
+    /**
+     * A batch whose flow ended at a failure (the importer's note) is FAILED, whatever its transfers say: one that failed
+     * before any transfer started has 0 of 0 completed, and was stored as COMPLETED (PHEE-512). Otherwise as
+     * before: all completed, some ongoing, or some failed; with none of those, the status is left as it is.
+     */
+    static BatchStatus statusOf(Batch batch, Long completed, Long ongoing, Long failed, Long totalTransfers) {
+        if (BatchFlow.failed(batch)) {
+            return BatchStatus.FAILED;
         }
+        if (completed.equals(totalTransfers)) {
+            return BatchStatus.COMPLETED;
+        } else if (ongoing > 0) {
+            return BatchStatus.IN_PROGRESS;
+        } else if (failed > 0) {
+            return BatchStatus.FAILED;
+        }
+        return batch.getStatus();
     }
 
     /** What saveBatch can change, to tell whether a read changed anything. */
@@ -386,7 +404,7 @@ public class BatchApi {
         response.setModes(modes);
         response.setPurpose("Unknown purpose");
 
-        if (batch.getNote() != null && batch.getNote().startsWith(FAILED_BATCH_NOTE)) {
+        if (BatchFlow.failed(batch)) {
             // the batch flow itself failed (importer note), whatever its transfers say
             response.setStatus("Failed");
         } else if (batch.getCompleted().longValue() == batch.getTotalTransactions().longValue()) {
@@ -741,7 +759,10 @@ public class BatchApi {
                 decimalFormat.format(batchFailedPercent), decimalFormat.format(batchCompletedPercent),
                 batch.getRegisteringInstitutionId(), batch.getPayerFsp(), batch.getCorrelationId());
 
-        if (batch.getTotalTransactions() != null &&
+        // the same rule as GET /batch/{batchId}: a batch whose flow failed is Failed, even with 0 of 0 completed
+        if (BatchFlow.failed(batch)) {
+            batchDTO.setStatus("Failed");
+        } else if (batch.getTotalTransactions() != null &&
                 batch.getCompleted() != null &&
                 batch.getTotalTransactions().longValue() == batch.getCompleted().longValue()) {
             batchDTO.setStatus("COMPLETED");

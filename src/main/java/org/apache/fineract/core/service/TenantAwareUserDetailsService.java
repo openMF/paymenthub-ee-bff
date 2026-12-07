@@ -21,6 +21,7 @@ package org.apache.fineract.core.service;
 import org.apache.fineract.organisation.user.AppUser;
 import org.apache.fineract.organisation.user.AppUserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.apache.fineract.organisation.tenant.TenantServerConnection;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -36,8 +37,18 @@ public class TenantAwareUserDetailsService implements UserDetailsService {
     @Autowired
     private AppUserRepository appUserRepository;
 
+    /**
+     * The cache key: the tenant and the username. Users live in each tenant's own database, and the cache was keyed
+     * by username alone, so with caching on, a login on one tenant could be given another tenant's user of the same
+     * name (its password hash and roles) for the cache's lifetime (PHEE-516).
+     */
+    public static String cacheKey(String username) {
+        TenantServerConnection tenant = ThreadLocalContextUtil.getTenant();
+        return (tenant == null ? "" : tenant.getSchemaName()) + "/" + username;
+    }
+
     @Override
-    @Cacheable(cacheNames = CACHE_USER_BY_NAME)
+    @Cacheable(cacheNames = CACHE_USER_BY_NAME, key = "T(org.apache.fineract.core.service.TenantAwareUserDetailsService).cacheKey(#username)")
     public UserDetails loadUserByUsername(final String username) {
         AppUser appUserByName = appUserRepository.findAppUserByName(username);
         AppUser unknowUser = new AppUser();
