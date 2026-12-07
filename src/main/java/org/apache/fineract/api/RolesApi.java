@@ -25,7 +25,9 @@ import org.apache.fineract.organisation.permission.PermissionRepository;
 import org.apache.fineract.organisation.role.Role;
 import org.apache.fineract.organisation.role.RoleRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -61,7 +63,7 @@ public class RolesApi {
 
     @GetMapping(path = "/role/{roleId}", produces = MediaType.APPLICATION_JSON_VALUE)
     public Role retrieveOne(@PathVariable("roleId") Long roleId, HttpServletResponse response) {
-        Role role = roleRepository.findById(roleId).get();
+        Role role = roleRepository.findById(roleId).orElse(null);
         if(role != null) {
             return role;
         } else {
@@ -72,7 +74,7 @@ public class RolesApi {
 
     @GetMapping(path = "/role/{roleId}/permissions", produces = MediaType.APPLICATION_JSON_VALUE)
     public Collection<Permission> retrievePermissions(@PathVariable("roleId") Long roleId, HttpServletResponse response) {
-        Role role = roleRepository.findById(roleId).get();
+        Role role = roleRepository.findById(roleId).orElse(null);
         if(role != null) {
             return role.getPermissions();
         } else {
@@ -82,24 +84,43 @@ public class RolesApi {
     }
 
     @PostMapping(path = "/role", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public void create(@RequestBody Role role, HttpServletResponse response) {
-        Role existing = roleRepository.getRoleByName(role.getName());
-        if (existing == null) {
-            role.setId(null);
-            roleRepository.saveAndFlush(role);
-        } else {
-            response.setStatus(HttpServletResponse.SC_CONFLICT);
+    public ResponseEntity<String> create(@RequestBody RoleRequest request) {
+        // a record, not the entity: a Role body could carry appUsers, which were cascade-persisted with it
+        List<String> missing = request.missingForCreate();
+        if (!missing.isEmpty()) {
+            return ResponseEntity.badRequest().body("Missing: " + String.join(", ", missing));
         }
+        if (roleRepository.getRoleByName(request.name()) != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+        Role role = new Role();
+        role.setName(request.name());
+        role.setDescription(request.description());
+        // m_role.is_disabled is NOT NULL: an omitted flag was a 500
+        role.setDisabled(Boolean.TRUE.equals(request.disabled()));
+        roleRepository.saveAndFlush(role);
+        return ResponseEntity.ok().build();
     }
 
     @PutMapping(path = "/role/{roleId}", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public void update(@PathVariable("roleId") Long roleId, @RequestBody Role role, HttpServletResponse response) {
-        Role existing = roleRepository.findById(roleId).get();
+    public void update(@PathVariable("roleId") Long roleId, @RequestBody RoleRequest request, HttpServletResponse response) {
+        Role existing = roleRepository.findById(roleId).orElse(null);
         if (existing != null) {
-            role.setId(roleId);
-            role.setAppUsers(existing.getAppusers());
-            role.setPermissions(existing.getPermissions());
-            roleRepository.saveAndFlush(role);
+            if (request.name() != null && !request.name().equals(existing.getName())) {
+                if (request.name().isBlank() || roleRepository.getRoleByName(request.name()) != null) {
+                    // blank, or another role's name (a 500 from the unique key before)
+                    response.setStatus(request.name().isBlank() ? HttpServletResponse.SC_BAD_REQUEST : HttpServletResponse.SC_CONFLICT);
+                    return;
+                }
+                existing.setName(request.name());
+            }
+            if (request.description() != null) {
+                existing.setDescription(request.description());
+            }
+            if (request.disabled() != null) {
+                existing.setDisabled(request.disabled());
+            }
+            roleRepository.saveAndFlush(existing);
         } else {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
         }
@@ -117,7 +138,7 @@ public class RolesApi {
     @PutMapping(path = "/role/{roleId}/permissions", consumes = MediaType.APPLICATION_JSON_VALUE)
     public void permissionAssignment(@PathVariable("roleId") Long roleId, @RequestParam("action") AssignmentAction action,
                                      @RequestBody EntityAssignments assignments, HttpServletResponse response) {
-        Role existingRole = roleRepository.findById(roleId).get();
+        Role existingRole = roleRepository.findById(roleId).orElse(null);
         if (existingRole != null) {
             Collection<Permission> permissionToAssign = existingRole.getPermissions();
             List<Long> existingPermissionIds = permissionToAssign.stream()
@@ -132,7 +153,7 @@ public class RolesApi {
                         }
                     })
                     .map(id -> {
-                        Permission p = permissionRepository.findById(id).get();
+                        Permission p = permissionRepository.findById(id).orElse(null);
                         if (p == null) {
                             throw new RuntimeException("Invalid permission id: " + id + " can not continue assignment!");
                         } else {

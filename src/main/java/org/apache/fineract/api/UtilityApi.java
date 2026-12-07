@@ -6,6 +6,7 @@ import org.apache.fineract.service.UtilityService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,6 +29,12 @@ import java.security.spec.InvalidKeySpecException;
 import java.util.stream.Collectors;
 
 
+/**
+ * Signs a batch file with a private key that the caller sends in the {@code privateKey} header. The key passes through
+ * the ingress, proxies and any header logging, so this is a test tool, not an API for production: it's only registered
+ * with {@code utility.x-signature.enabled=true} (PHEE-513). Callers should sign locally instead.
+ */
+@ConditionalOnProperty(name = "utility.x-signature.enabled", havingValue = "true")
 @RestController
 @SecurityRequirement(name = "auth")
 @RequestMapping("/api/v1")

@@ -226,7 +226,7 @@ public class BatchServiceImpl implements BatchService{
         response.setStartedAt(batch.getStartedAt());
         response.setCompletedAt(batch.getCompletedAt());
         response.setRegisteringInstitutionId(batch.getRegisteringInstitutionId());
-        response.setStatus(String.valueOf(batch.getStatus()));
+        response.setStatus(BatchFlow.status(batch));
         response.setClientCorrelationId(batch.getCorrelationId());
         response.setFailed(batch.getFailed());
         response.setOngoing(batch.getOngoing());
@@ -302,7 +302,7 @@ public class BatchServiceImpl implements BatchService{
             subBatchSummary.setPayeeFspSet(payeeFspSet);
             subBatchSummary.setStartedAt(batch.getStartedAt());
             subBatchSummary.setCompletedAt(batch.getCompletedAt());
-            subBatchSummary.setStatus(String.valueOf(batch.getStatus()));
+            subBatchSummary.setStatus(BatchFlow.status(batch));
 
 
             return subBatchSummary;
@@ -351,7 +351,7 @@ public class BatchServiceImpl implements BatchService{
             response.setStartedAt(batch.getStartedAt());
             response.setCompletedAt(batch.getCompletedAt());
             response.setRegisteringInstitutionId(batch.getRegisteringInstitutionId());
-            response.setStatus(String.valueOf(batch.getStatus()));
+            response.setStatus(BatchFlow.status(batch));
 
 
         }

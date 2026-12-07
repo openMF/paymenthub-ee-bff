@@ -94,6 +94,9 @@ public class Role extends AbstractPersistableCustom<Long> {
         return this.appUsers;
     }
 
+    // ignored for JSON as well: the getter is getAppusers, so its @JsonIgnore didn't cover this setter, and a request body
+    // could set the role's users
+    @JsonIgnore
     public void setAppUsers(Collection<AppUser> appUsers) {
         this.appUsers = appUsers;
     }

@@ -15,6 +15,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import jakarta.persistence.metamodel.SingularAttribute;
+import java.util.Date;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.web.bind.annotation.*;
 
@@ -117,41 +119,12 @@ public class OperationsDetailedApi {
             }
             specs.add(TransferSpecs.multiMatch(Transfer_.payerPartyId, Transfer_.payeePartyId, partyId));
         }
-        if (startFrom != null) {
-            startFrom = dateUtil.getUTCFormat(startFrom);
-        }
-        if (startTo != null) {
-            startTo = dateUtil.getUTCFormat(startTo);
-        }
-        try {
-            if (startFrom != null && startTo != null) {
-                specs.add(TransferSpecs.between(Transfer_.startedAt, dateFormat().parse(startFrom), dateFormat().parse(startTo)));
-            } else if (startFrom != null) {
-                specs.add(TransferSpecs.later(Transfer_.startedAt, dateFormat().parse(startFrom)));
-            } else if (startTo != null) {
-                specs.add(TransferSpecs.earlier(Transfer_.startedAt, dateFormat().parse(startTo)));
-            }
-        } catch (Exception e) {
-            logger.warn("failed to parse dates {} / {}", startFrom, startTo);
-        }
+        addStartedAtFilter(specs, startFrom, startTo);
+        PageRequest pager = QueryParams.page(page, size, Sort.by(QueryParams.direction("sortedOrder", sortedOrder),
+                sortedBy == null ? "startedAt" : sortedBy));
 
-        PageRequest pager;
-        if (sortedBy == null || "startedAt".equals(sortedBy)) {
-            pager = PageRequest.of(page, size, Sort.by(Sort.Direction.fromString(sortedOrder), "startedAt"));
-        } else {
-            pager = PageRequest.of(page, size, Sort.by(Sort.Direction.fromString(sortedOrder), sortedBy));
-        }
-
-        Page<Transfer> transferPage;
-        if (specs.size() > 0) {
-            Specification<Transfer> compiledSpecs = specs.get(0);
-            for (int i = 1; i < specs.size(); i++) {
-                compiledSpecs = compiledSpecs.and(specs.get(i));
-            }
-            transferPage = transferRepository.findAll(compiledSpecs, pager);
-        } else {
-            transferPage = transferRepository.findAll(pager);
-        }
+        Page<Transfer> transferPage = QueryParams.query("sortedBy",
+                () -> specs.isEmpty() ? transferRepository.findAll(pager) : transferRepository.findAll(Specification.allOf(specs), pager));
 
         List<TransferResponse> transferResponseList = new ArrayList<>();
         int i = 0;
@@ -172,7 +145,7 @@ public class OperationsDetailedApi {
             }
         }
 
-        Page<TransferResponse> paginatedTransferResponse = new PageImpl<>(transferResponseList, transferPage.getPageable(), transferPage.getTotalPages());
+        Page<TransferResponse> paginatedTransferResponse = new PageImpl<>(transferResponseList, transferPage.getPageable(), transferPage.getTotalElements());
 
         return paginatedTransferResponse;
     }
@@ -188,30 +161,26 @@ public class OperationsDetailedApi {
             @RequestParam(value = "startTo", required = false) String startTo,
             @RequestParam(value = "sortedBy", required = false) String sortedBy,
             @RequestBody Map<String, List<String>> body) throws IOException {
+        // Each key filters one field; the filters are ANDed. payeePartyIds filtered payeeDfspId (so party IDs matched
+        // nothing), each key replaced the one before, an unknown key or empty lists returned every transfer of the
+        // tenant, and the dates and sort were ignored (PHEE-504).
         List<Specification<Transfer>> specs = new ArrayList<>();
-        PageRequest pager;
-        if (sortedBy == null || "startedAt".equals(sortedBy)) {
-            pager = PageRequest.of(page, size, Sort.by(Sort.Direction.fromString(sortedOrder),
-                    "startedAt"));
-        } else {
-            pager = PageRequest.of(page, size, Sort.by(Sort.Direction.fromString(sortedOrder), sortedBy));
-        }
-        Specification<Transfer> spec = null;
-        List<String> filterByList = new ArrayList<>(body.keySet());
-        for (String filterBy : filterByList) {
-            List<String> ids = body.get(filterBy);
-            if (ids.isEmpty()) {
-                continue;
-            } else {
-                if (filterBy.equals("requestIds")) {
-                    spec = TransferSpecs.in(Transfer_.clientCorrelationId, ids);
-                } else if (filterBy.equals("payeePartyIds")) {
-                    spec = TransferSpecs.in(Transfer_.payeeDfspId, ids);
-                }
+        for (Map.Entry<String, List<String>> filter : body.entrySet()) {
+            if (!STATUS_CHECK_FILTERS.contains(filter.getKey())) {
+                throw QueryParams.badRequest("unknown filter " + filter.getKey() + ": use " + String.join(" or ", STATUS_CHECK_FILTERS));
+            }
+            SingularAttribute<Transfer, String> field = statusCheckField(filter.getKey());
+            if (filter.getValue() != null && !filter.getValue().isEmpty()) {
+                specs.add(TransferSpecs.in(field, filter.getValue()));
             }
         }
-        Page<Transfer> transferPage;
-        transferPage = executeTransferRequest(spec, specs, page, size, sortedOrder);
+        if (specs.isEmpty()) {
+            throw QueryParams.badRequest("give at least one non-empty filter: " + String.join(" or ", STATUS_CHECK_FILTERS));
+        }
+        addStartedAtFilter(specs, startFrom, startTo);
+        PageRequest pager = QueryParams.page(page, size, Sort.by(QueryParams.direction("sortedOrder", sortedOrder),
+                sortedBy == null ? "startedAt" : sortedBy));
+        Page<Transfer> transferPage = QueryParams.query("sortedBy", () -> transferRepository.findAll(Specification.allOf(specs), pager));
         List<TransferResponse> transferResponseList = new ArrayList<>();
         for (Transfer transfer : transferPage.getContent()) {
             TransferResponse transferResponse = null;
@@ -229,7 +198,7 @@ public class OperationsDetailedApi {
                 }
             }
         }
-        Page<TransferResponse> paginatedTransferResponse = new PageImpl<>(transferResponseList, transferPage.getPageable(), transferPage.getTotalPages());
+        Page<TransferResponse> paginatedTransferResponse = new PageImpl<>(transferResponseList, transferPage.getPageable(), transferPage.getTotalElements());
         return paginatedTransferResponse;
     }
 
@@ -282,39 +251,28 @@ public class OperationsDetailedApi {
         if (direction != null) {
             specs.add(TransactionRequestSpecs.match(TransactionRequest_.direction, direction));
         }
-        try {
-            if (startFrom != null) {
-                startFrom = dateUtil.getUTCFormat(startFrom);
-            }
-            if (startTo != null) {
-                startTo = dateUtil.getUTCFormat(startTo);
-            }
-            if (startFrom != null && startTo != null) {
-                specs.add(TransactionRequestSpecs.between(TransactionRequest_.startedAt, dateFormat().parse(startFrom), dateFormat().parse(startTo)));
-            } else if (startFrom != null) {
-                specs.add(TransactionRequestSpecs.later(TransactionRequest_.startedAt, dateFormat().parse(startFrom)));
-            } else if (startTo != null) {
-                specs.add(TransactionRequestSpecs.earlier(TransactionRequest_.startedAt, dateFormat().parse(startTo)));
-            }
-        } catch (Exception e) {
-            logger.warn("failed to parse dates {} / {}", startFrom, startTo);
+        Date from = QueryParams.utcDate("startFrom", startFrom, dateUtil);
+        Date to = QueryParams.utcDate("startTo", startTo, dateUtil);
+        if (from != null && to != null) {
+            specs.add(TransactionRequestSpecs.between(TransactionRequest_.startedAt, from, to));
+        } else if (from != null) {
+            specs.add(TransactionRequestSpecs.later(TransactionRequest_.startedAt, from));
+        } else if (to != null) {
+            specs.add(TransactionRequestSpecs.earlier(TransactionRequest_.startedAt, to));
         }
 
-        PageRequest pager;
-        if (sortedBy == null || "startedAt".equals(sortedBy)) {
-            pager = PageRequest.of(page, size, Sort.by(Sort.Direction.valueOf(sortedOrder), "startedAt"));
-        } else {
-            pager = PageRequest.of(page, size, Sort.by(Sort.Direction.valueOf(sortedOrder), sortedBy));
-        }
+        PageRequest pager = QueryParams.page(page, size, Sort.by(QueryParams.direction("sortedOrder", sortedOrder),
+                sortedBy == null ? "startedAt" : sortedBy));
 
         if (specs.size() > 0) {
             Specification<TransactionRequest> compiledSpecs = specs.get(0);
             for (int i = 1; i < specs.size(); i++) {
                 compiledSpecs = compiledSpecs.and(specs.get(i));
             }
-            return transactionRequestRepository.findAll(compiledSpecs, pager);
+            Specification<TransactionRequest> query = compiledSpecs;
+            return QueryParams.query("sortedBy", () -> transactionRequestRepository.findAll(query, pager));
         } else {
-            return transactionRequestRepository.findAll(pager);
+            return QueryParams.query("sortedBy", () -> transactionRequestRepository.findAll(pager));
         }
     }
 
@@ -460,6 +418,34 @@ public class OperationsDetailedApi {
         }
     }
 
+    /** The payment status check's filter keys. */
+    private static final List<String> STATUS_CHECK_FILTERS = List.of("requestIds", "payeePartyIds");
+
+    /**
+     * The transfer field a status check key filters, or null for an unknown key. Looked up per request: the JPA
+     * metamodel (Transfer_) is filled in when the persistence unit starts, so a static map could hold nulls.
+     */
+    private static SingularAttribute<Transfer, String> statusCheckField(String key) {
+        return switch (key) {
+            case "requestIds" -> Transfer_.clientCorrelationId;
+            case "payeePartyIds" -> Transfer_.payeePartyId;
+            default -> null;
+        };
+    }
+
+    /** Filters transfers by start time; a date that doesn't parse is a 400 (it was dropped, so the query ran unfiltered). */
+    private void addStartedAtFilter(List<Specification<Transfer>> specs, String startFrom, String startTo) {
+        Date from = QueryParams.utcDate("startFrom", startFrom, dateUtil);
+        Date to = QueryParams.utcDate("startTo", startTo, dateUtil);
+        if (from != null && to != null) {
+            specs.add(TransferSpecs.between(Transfer_.startedAt, from, to));
+        } else if (from != null) {
+            specs.add(TransferSpecs.later(Transfer_.startedAt, from));
+        } else if (to != null) {
+            specs.add(TransferSpecs.earlier(Transfer_.startedAt, to));
+        }
+    }
+
     /*
      * Executes the transactionRequest api request with specifications and returns the paged result
      * @param baseSpec the base specification in which all the other spec needed to be merged
@@ -471,7 +457,7 @@ public class OperationsDetailedApi {
     private Page<TransactionRequest> executeRequest(
             Specification<TransactionRequest> baseSpec, List<Specification<TransactionRequest>> extraSpecs,
             int page, int size, String sortedOrder) {
-        PageRequest pager = PageRequest.of(page, size, Sort.by(Sort.Direction.valueOf(sortedOrder), "startedAt"));
+        PageRequest pager = PageRequest.of(page, size, Sort.by(QueryParams.direction("sortedOrder", sortedOrder), "startedAt"));
         Page<TransactionRequest> result;
         if (baseSpec == null) {
             result = transactionRequestRepository.findAll(pager);
@@ -483,20 +469,6 @@ public class OperationsDetailedApi {
         return result;
     }
 
-    private Page<Transfer> executeTransferRequest(
-            Specification<Transfer> baseSpec, List<Specification<Transfer>> extraSpecs,
-            int page, int size, String sortedOrder) {
-        PageRequest pager = PageRequest.of(page, size, Sort.by(Sort.Direction.valueOf(sortedOrder), "startedAt"));
-        Page<Transfer> result;
-        if (baseSpec == null) {
-            result = transferRepository.findAll(pager);
-            logger.info("Getting data without spec");
-        } else {
-            Specification<Transfer> combineSpecs = combineSpecs(baseSpec, extraSpecs);
-            result = transferRepository.findAll(combineSpecs, pager);
-        }
-        return result;
-    }
 
     /*
      * Combines the multiple specifications into one using and clause
