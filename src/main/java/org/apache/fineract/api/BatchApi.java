@@ -313,7 +313,6 @@ public class BatchApi {
      */
     private void saveIfChanged(Batch batch, String before) {
         if (!before.equals(figures(batch))) {
-            batch.setResultGeneratedAt(new Date());
             batchRepository.save(batch);
         }
     }
@@ -401,10 +400,14 @@ public class BatchApi {
         }
         return modes;
     }
-    /** When the batch's result file was written, as an ISO 8601 instant, or null (PHEE-492). */
+    /**
+     * When the batch's result file was written, as an ISO 8601 instant; null while there is no file (PHEE-492). Rows
+     * stored before this kept the time of their last change, so a time without a file isn't reported.
+     */
     static String resultGeneratedAt(Batch batch) {
         java.util.Date at = batch.getResultGeneratedAt();
-        return at == null ? null : java.time.Instant.ofEpochMilli(at.getTime()).toString();
+        boolean noFile = batch.getResult_file() == null || batch.getResult_file().isEmpty();
+        return at == null || noFile ? null : java.time.Instant.ofEpochMilli(at.getTime()).toString();
     }
 
     private BatchDTO getBatchSummary(Batch batch,String modes) {
@@ -526,6 +529,8 @@ public class BatchApi {
             String file = createDetailsFile(transfers);
             if (file != null) {
                 batch.setResult_file(file);
+                // when the file was written, nothing else: it was stamped on every change of the figures (PHEE-492)
+                batch.setResultGeneratedAt(new Date());
             }
         }
         saveIfChanged(batch, before);
