@@ -401,6 +401,12 @@ public class BatchApi {
         }
         return modes;
     }
+    /** When the batch's result file was written, as an ISO 8601 instant, or null (PHEE-492). */
+    static String resultGeneratedAt(Batch batch) {
+        java.util.Date at = batch.getResultGeneratedAt();
+        return at == null ? null : java.time.Instant.ofEpochMilli(at.getTime()).toString();
+    }
+
     private BatchDTO getBatchSummary(Batch batch,String modes) {
         Double batchCompletedPercent = 0.0;
         Double batchFailedPercent = 0.0;
@@ -420,6 +426,7 @@ public class BatchApi {
 
         response.setCreatedAt("" + batch.getStartedAt());
         response.setCurrency(batch.getCurrency());
+        response.setResultGeneratedAt(resultGeneratedAt(batch));
         response.setModes(modes);
         response.setPurpose("Unknown purpose");
 
@@ -646,6 +653,7 @@ public class BatchApi {
         String file = createDetailsFile(transfers);
         if (file != null) {
             parent.setResult_file(file);
+            parent.setResultGeneratedAt(new Date());
             batchRepository.save(parent);
         }
     }
@@ -770,6 +778,7 @@ public class BatchApi {
                 decimalFormat.format(batchFailedPercent), decimalFormat.format(batchCompletedPercent),
                 batch.getRegisteringInstitutionId(), batch.getPayerFsp(), batch.getCorrelationId());
         batchDTO.setCurrency(batch.getCurrency());
+        batchDTO.setResultGeneratedAt(resultGeneratedAt(batch));
 
         // the same rule as GET /batch/{batchId}: a batch whose flow failed is Failed, even with 0 of 0 completed
         if (BatchFlow.failed(batch)) {
