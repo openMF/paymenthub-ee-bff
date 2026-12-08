@@ -55,6 +55,8 @@ public class BatchDTO {
     private String payerFsp;
 
     private String correlationId;
+    /** ISO 4217 code of every amount above (PHEE-529). */
+    private String currency;
 
     public BatchDTO(String batchId, String requestId, Long totalTransactions, Long ongoing, Long failed,
                     Long completed, BigDecimal total_amount, BigDecimal completed_amount, BigDecimal ongoing_amount,

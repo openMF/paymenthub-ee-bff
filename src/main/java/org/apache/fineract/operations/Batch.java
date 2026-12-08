@@ -12,6 +12,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.util.Date;
 
 @Entity
@@ -47,16 +48,16 @@ public class Batch extends AbstractPersistableCustom<Long> {
     private Long completed;
 
     @Column(name = "TOTAL_AMOUNT")
-    private Long totalAmount;
+    private BigDecimal totalAmount;
 
     @Column(name = "ONGOING_AMOUNT")
-    private Long ongoingAmount;
+    private BigDecimal ongoingAmount;
 
     @Column(name = "FAILED_AMOUNT")
-    private Long failedAmount;
+    private BigDecimal failedAmount;
 
     @Column(name = "COMPLETED_AMOUNT")
-    private Long completedAmount;
+    private BigDecimal completedAmount;
 
     @Column(name = "RESULT_FILE")
     private String result_file;
@@ -93,7 +94,11 @@ public class Batch extends AbstractPersistableCustom<Long> {
     private String correlationId;
 
     @Column(name = "APPROVED_AMOUNT")
-    private Long approvedAmount;
+    private BigDecimal approvedAmount;
+
+    /** ISO 4217 code. One per batch (PHEE-529); a sub-batch has its parent's. */
+    @Column(name = "CURRENCY")
+    private String currency;
 
     @Column(name = "APPROVED_COUNT")
     private Long approvedCount;

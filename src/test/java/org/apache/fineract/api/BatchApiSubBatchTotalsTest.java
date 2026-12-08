@@ -15,6 +15,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.fineract.operations.Batch;
 import org.apache.fineract.operations.BatchDTO;
 import org.apache.fineract.operations.BatchRepository;
@@ -156,13 +157,70 @@ class BatchApiSubBatchTotalsTest {
         assertNull(parent.getCompletedAt());
     }
 
+    /** PHEE-530: a batch of 10.50 and 16.25 totals 26.75; the figures were saved with longValue() (26). */
+    @Test
+    void decimalAmountsKeepTheirCents() throws Exception {
+        Batch parent = batch(null);
+        parent.setCurrency("USD");
+        Map<String, List<Transfer>> transfers = Map.of(BATCH_ID,
+                List.of(transfer(TransferStatus.COMPLETED, "10.50"), transfer(TransferStatus.FAILED, "16.25")));
+
+        BatchDTO summary = summarise(List.of(parent), transfers);
+
+        assertEquals(0, new BigDecimal("26.75").compareTo(summary.getTotalAmount()), "summary total");
+        assertEquals(0, new BigDecimal("10.50").compareTo(summary.getSuccessfulAmount()), "summary completed");
+        assertEquals(0, new BigDecimal("16.25").compareTo(summary.getFailedAmount()), "summary failed");
+        assertEquals(0, new BigDecimal("26.75").compareTo(parent.getTotalAmount()), "saved total");
+        assertEquals("USD", summary.getCurrency(), "PHEE-529: the batch's currency goes with its amounts");
+    }
+
+    @Test
+    void subBatchAmountsWithCentsAddUpExactly() throws Exception {
+        List<Batch> rows = List.of(batch(null), batch("S1"), batch("S2"));
+        Map<String, List<Transfer>> transfers = Map.of("S1", List.of(transfer(TransferStatus.COMPLETED, "0.10")),
+                "S2", List.of(transfer(TransferStatus.COMPLETED, "0.20")), BATCH_ID, List.of());
+
+        BatchDTO summary = summarise(rows, transfers);
+
+        assertEquals(0, new BigDecimal("0.30").compareTo(summary.getTotalAmount()));
+    }
+
+    /**
+     * The row comes back from decimal(19,4) as 26.7500, and the figures worked out from the transfers are 26.75. A
+     * read that changes nothing must not save the row (PHEE-504), whatever the scale.
+     */
+    @Test
+    void aReadThatChangesNothingDoesNotSaveTheRowWhateverTheAmountsScale() throws Exception {
+        Batch parent = batch(null);
+        Map<String, List<Transfer>> transfers = Map.of(BATCH_ID,
+                List.of(transfer(TransferStatus.COMPLETED, "10.50"), transfer(TransferStatus.COMPLETED, "16.25")));
+        summarise(List.of(parent), transfers, new AtomicInteger());
+        parent.setTotalAmount(new BigDecimal("26.7500"));
+        parent.setCompletedAmount(new BigDecimal("26.7500"));
+        parent.setOngoingAmount(new BigDecimal("0.0000"));
+        parent.setFailedAmount(new BigDecimal("0.0000"));
+
+        AtomicInteger saves = new AtomicInteger();
+        summarise(List.of(parent), transfers, saves);
+
+        assertEquals(0, saves.get());
+    }
+
     private static BatchDTO summarise(List<Batch> rows, Map<String, List<Transfer>> transfersByBatchId) throws Exception {
+        return summarise(rows, transfersByBatchId, new AtomicInteger());
+    }
+
+    private static BatchDTO summarise(List<Batch> rows, Map<String, List<Transfer>> transfersByBatchId, AtomicInteger saves)
+            throws Exception {
         BatchApi api = new BatchApi();
         set(api, "batchRepository", proxy(BatchRepository.class, (method, args) -> switch (method) {
             case "findAllByBatchId" -> rows;
             case "findParentsByBatchId" -> rows.stream().filter(b -> b.getSubBatchId() == null).toList();
             case "findAll" -> new ArrayList<>(rows);
-            case "save" -> args[0];
+            case "save" -> {
+                saves.incrementAndGet();
+                yield args[0];
+            }
             default -> null;
         }));
         set(api, "transferRepository", proxy(TransferRepository.class,
