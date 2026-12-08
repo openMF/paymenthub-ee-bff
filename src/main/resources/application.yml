@@ -89,7 +89,9 @@ logging:
 cloud:
   aws:
     enabled: true
-    minio-public-host: "http://minio.sandbox.mifos.io"
+    # Where MinIO's result files are reachable from outside the cluster, if anywhere. Unset, a result
+    # file's link is its storage URL (s3-base-url). No default: the old one was a host outside the deployment.
+    minio-public-host: ${CLOUD_AWS_MINIO_PUBLIC_HOST:}
     # was s3BaseUrl: a capital letter in the middle is not a valid configuration
     # property name, so the binder rejects it. CLOUD_AWS_S3BASEURL, which is what
     # the deployment sets, matches this spelling too.
