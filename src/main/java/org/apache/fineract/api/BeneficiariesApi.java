@@ -182,14 +182,14 @@ public class BeneficiariesApi {
 
     private boolean matches(String stored, BeneficiaryRequest sent) {
         Map<String, Object> record = parse(stored);
-        return Objects.equals(modalityNumber(record.get("paymentModality")), modalityNumber(sent.paymentModality()))
+        // compared as sent: account-mapper keeps the modality as text since PHEE-474, so 00 comes back as 00
+        return Objects.equals(text(record.get("paymentModality")), sent.paymentModality())
                 && Objects.equals(record.get("financialAddress"), sent.financialAddress())
                 && Objects.equals(record.get("bankingInstitutionCode"), sent.bankingInstitutionCode());
     }
 
-    /** account-mapper keeps the modality in a BIGINT column, so 00 is read back as 0. */
-    private static String modalityNumber(Object modality) {
-        return modality == null ? null : modality.toString().replaceFirst("^0+(?=.)", "");
+    private static String text(Object value) {
+        return value == null ? null : value.toString();
     }
 
     private Map<String, Object> requestBody(String tenantId, BeneficiaryRequest beneficiary) {

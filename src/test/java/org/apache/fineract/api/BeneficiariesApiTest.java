@@ -101,6 +101,8 @@ class BeneficiariesApiTest {
 
         assertEquals(201, response.getStatusCode().value());
         assertEquals("12", JSON.readValue(response.getBody(), Map.class).get("financialAddress"));
+        // #80: compared and returned as text, 00 and not 0
+        assertEquals("00", JSON.readValue(response.getBody(), Map.class).get("paymentModality"));
         assertTrue(institutionHeaders.stream().allMatch("greenbank"::equals));
         assertTrue(stored.containsKey("greenbank/0495822412"));
         assertEquals("greenbank", lastWriteBody.get("sourceBBID"));
@@ -240,9 +242,8 @@ class BeneficiariesApiTest {
             if (valid && accepted) {
                 Map<String, Object> record = new LinkedHashMap<>();
                 record.put("registeringInstitutionId", tenant);
+                // stored as sent: account-mapper keeps the modality as text since PHEE-474 (00 stays 00)
                 record.putAll(entry);
-                // the modality column is a BIGINT: 00 is read back as 0
-                record.put("paymentModality", String.valueOf(Integer.parseInt((String) entry.get("paymentModality"))));
                 stored.put(key, record);
             }
             if (failNextWriteAfterSaving) {
