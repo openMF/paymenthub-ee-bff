@@ -101,7 +101,7 @@ class BeneficiariesApiTest {
 
         assertEquals(201, response.getStatusCode().value());
         assertEquals("12", JSON.readValue(response.getBody(), Map.class).get("financialAddress"));
-        // #80: compared and returned as text, 00 and not 0
+        // PHEE-551: compared and returned as text, 00 and not 0
         assertEquals("00", JSON.readValue(response.getBody(), Map.class).get("paymentModality"));
         assertTrue(institutionHeaders.stream().allMatch("greenbank"::equals));
         assertTrue(stored.containsKey("greenbank/0495822412"));
