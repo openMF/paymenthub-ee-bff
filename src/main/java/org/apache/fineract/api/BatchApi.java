@@ -313,7 +313,6 @@ public class BatchApi {
      */
     private void saveIfChanged(Batch batch, String before) {
         if (!before.equals(figures(batch))) {
-            batch.setResultGeneratedAt(new Date());
             batchRepository.save(batch);
         }
     }
@@ -401,6 +400,16 @@ public class BatchApi {
         }
         return modes;
     }
+    /**
+     * When the batch's result file was written, as an ISO 8601 instant; null while there is no file (PHEE-492). Rows
+     * stored before this kept the time of their last change, so a time without a file isn't reported.
+     */
+    static String resultGeneratedAt(Batch batch) {
+        java.util.Date at = batch.getResultGeneratedAt();
+        boolean noFile = batch.getResult_file() == null || batch.getResult_file().isEmpty();
+        return at == null || noFile ? null : java.time.Instant.ofEpochMilli(at.getTime()).toString();
+    }
+
     private BatchDTO getBatchSummary(Batch batch,String modes) {
         Double batchCompletedPercent = 0.0;
         Double batchFailedPercent = 0.0;
@@ -420,6 +429,7 @@ public class BatchApi {
 
         response.setCreatedAt("" + batch.getStartedAt());
         response.setCurrency(batch.getCurrency());
+        response.setResultGeneratedAt(resultGeneratedAt(batch));
         response.setModes(modes);
         response.setPurpose("Unknown purpose");
 
@@ -519,6 +529,8 @@ public class BatchApi {
             String file = createDetailsFile(transfers);
             if (file != null) {
                 batch.setResult_file(file);
+                // when the file was written, nothing else: it was stamped on every change of the figures (PHEE-492)
+                batch.setResultGeneratedAt(new Date());
             }
         }
         saveIfChanged(batch, before);
@@ -646,6 +658,7 @@ public class BatchApi {
         String file = createDetailsFile(transfers);
         if (file != null) {
             parent.setResult_file(file);
+            parent.setResultGeneratedAt(new Date());
             batchRepository.save(parent);
         }
     }
@@ -770,6 +783,7 @@ public class BatchApi {
                 decimalFormat.format(batchFailedPercent), decimalFormat.format(batchCompletedPercent),
                 batch.getRegisteringInstitutionId(), batch.getPayerFsp(), batch.getCorrelationId());
         batchDTO.setCurrency(batch.getCurrency());
+        batchDTO.setResultGeneratedAt(resultGeneratedAt(batch));
 
         // the same rule as GET /batch/{batchId}: a batch whose flow failed is Failed, even with 0 of 0 completed
         if (BatchFlow.failed(batch)) {

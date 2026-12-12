@@ -58,6 +58,9 @@ public class BatchDTO {
     /** ISO 4217 code of every amount above (PHEE-529). */
     private String currency;
 
+    /** When the batch's result file was written, as an ISO 8601 instant; null while there is none (PHEE-492). */
+    private String resultGeneratedAt;
+
     public BatchDTO(String batchId, String requestId, Long totalTransactions, Long ongoing, Long failed,
                     Long completed, BigDecimal total_amount, BigDecimal completed_amount, BigDecimal ongoing_amount,
                     BigDecimal failed_amount, String result_file, String note, String failPercentage,
