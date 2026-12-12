@@ -21,6 +21,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -49,13 +51,22 @@ public class AwsFileTransferImpl implements FileTransferService {
         String fileName = System.currentTimeMillis() + "_" + file.getName();
         logger.info("uploading file");
         s3Client.putObject(new PutObjectRequest(bucketName, fileName, file));
-        String url = s3Client.getUrl(bucketName, fileName).toString();
-        if(url.contains(MINIO)){
-            url = url.replaceFirst("^.*(?=/"+bucketName+")", properties.aws().minioPublicHost());
-        }
+        String url = publicUrl(s3Client.getUrl(bucketName, fileName).toString(), bucketName,
+                properties.aws().minioPublicHost());
         logger.debug("File access URL",url);
         file.delete();
         return url;
+    }
+
+    /**
+     * The link a result file is given: a MinIO URL with its host replaced by the public MinIO host, when one is
+     * configured; otherwise the storage URL as it is.
+     */
+    static String publicUrl(String url, String bucketName, String minioPublicHost) {
+        if (!url.contains(MINIO) || minioPublicHost == null || minioPublicHost.isBlank()) {
+            return url;
+        }
+        return url.replaceFirst("^.*(?=/" + Pattern.quote(bucketName) + "/)", Matcher.quoteReplacement(minioPublicHost));
     }
 
     @Override
